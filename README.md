@@ -84,6 +84,7 @@ band  ... Photometric band to use for absolute magnitude (see nomenclature below
 dust  ... Extinction map to use (none,allsky,green19) <br />
 grid  ... Stellar evolution grid to use: name of a model grid file in DATADIR without ".h5" (e.g. mesa,parsec) <br />
 bcgrid ... Optional, direct method only: bolometric-correction grid file in DATADIR without ".h5" (default: bcgrid) <br />
+avmax ... Optional, grid method with dust=none only: maximum V-band extinction (mag) for the extinction fit (default: 1.0). Av is fitted on 100 values from -0.1*avmax to avmax, so the Av resolution is ~1% of avmax. A warning is printed if the Av posterior has not dropped below 10% of its peak at avmax, or if no models match the photometry within the Av range. Highly reddened stars need larger values (e.g. Galactic bulge: Av ~1.7 in Baade's window, ~3.5-11 in the Roman bulge fields near l=0-2, b=-1 to -2, according to the allsky dust map) <br />
 dmag  ... Contrast for secondary star (mag). Must be in same bandpass as "band" <br />
 
 #### Parameters with uncertainties (e.g. plx_err): 

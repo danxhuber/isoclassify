@@ -29,8 +29,17 @@ def binpdf(x,y,step,iname,dustmodel):
 
     yax = np.zeros(len(xax))
 
+    # sum of y in each bin i = 1..len(xax). Sorting y once by bin and summing each bin's contiguous
+    # slice uses the same elements in the same order as y[digitized == i].sum(), so the sums are the
+    # same, but avoids a pass over all models for every bin.
     digitized = np.digitize(x, xax)
-    yax = [y[digitized == i].sum() for i in range(1, len(xax)+1)]
+    order = np.argsort(digitized, kind='stable')
+    ysort = y[order]
+    del order
+    start = np.concatenate(([0], np.cumsum(np.bincount(digitized, minlength=len(xax)+2))))
+    del digitized
+    yax = [ysort[start[i]:start[i+1]].sum() for i in range(1, len(xax)+1)]
+    del ysort
 
     '''
     for r in range(0,len(xax)-1):

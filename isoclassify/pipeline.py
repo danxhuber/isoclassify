@@ -140,6 +140,12 @@ class Pipeline(object):
         if ('bcgrid' in star) and pd.notnull(star['bcgrid']):
             self.bcgrid = star['bcgrid']
 
+        # maximum Av for the extinction fit of the grid method with dust=none (optional column;
+        # -99: use the default, classify_grid.AVMAX_DEFAULT)
+        self.avmax = -99
+        if ('avmax' in star) and pd.notnull(star['avmax']):
+            self.avmax = float(star['avmax'])
+
         const = {}
         for key in CONSTRAINTS:
             if key in star:
@@ -161,6 +167,7 @@ class Pipeline(object):
         self.const['ra'] = star['ra']
         self.const['dec'] = star['dec']
         self.const['band'] = star['band']
+        self.const['avmax'] = self.avmax
 
         self.pdffn = os.path.join(self.outdir,'output.pdf')
         self.csvfn = os.path.join(self.outdir,'output.csv')
@@ -200,6 +207,9 @@ class Pipeline(object):
         val = [self.const[key] for key in keys]
         err = [self.const[key+'_err'] for key in keys]
         x.addbvt(val,err)
+
+    def addavmax(self,x):
+        x.addavmax(self.avmax)
 
     def addalpha(self,x):
         x.addalpha(self.const['alpha'], self.const['alpha_err'])
@@ -246,6 +256,7 @@ class Pipeline(object):
         print("grid:", self.grid)
         print("bcgrid:", self.bcgrid)
         print("band:", self.const['band'])
+        print("avmax:", self.avmax)
         
         if pd.isnull(self.dust):
             self.dust=-99
@@ -399,6 +410,7 @@ class PipelineGrid(Pipeline):
         self.addbvt(x)
         self.addroman(x)
         self.addalpha(x)
+        self.addavmax(x)
         self.addseismo(x)
         self.addplx(x)
         self.adddmag(x)
@@ -425,6 +437,7 @@ class PipelineGrid(Pipeline):
         self.addbvt(x)
         self.addroman(x)
         self.addalpha(x)
+        self.addavmax(x)
         self.addseismo(x)
         self.addplx(x)
         self.adddmag(x)
