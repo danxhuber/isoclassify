@@ -82,7 +82,8 @@ ra    ... Right Ascension (degrees) <br />
 dec   ... Declination (degrees) <br />
 band  ... Photometric band to use for absolute magnitude (see nomenclature below) <br />
 dust  ... Extinction map to use (none,allsky,green19) <br />
-grid  ... Stellar evolution grid to use (mesa,parsec) <br />
+grid  ... Stellar evolution grid to use: name of a model grid file in DATADIR without ".h5" (e.g. mesa,parsec) <br />
+bcgrid ... Optional, direct method only: bolometric-correction grid file in DATADIR without ".h5" (default: bcgrid) <br />
 dmag  ... Contrast for secondary star (mag). Must be in same bandpass as "band" <br />
 
 #### Parameters with uncertainties (e.g. plx_err): 
@@ -90,6 +91,7 @@ plx   ... Parallax (arcseconds) <br />
 teff  ... Effective Temperature (K) <br />
 logg  ... Surface Gravity (cgs) <br />
 feh   ... Metallicity (dex) <br />
+alpha ... [alpha/Fe] (dex); grid method with grids that have an [alpha/Fe] dimension. Used as a Gaussian prior; default 0.0 +/- 0.1 if not given <br />
 lum   ... Luminosity (solar) <br />
 bmag  ... Johnson B (mag) <br />
 vmag  ... Johnson V (mag) <br />
@@ -105,6 +107,7 @@ rpmag ... Gaia Rp (mag) <br />
 jmag  ... 2MASS J (mag) <br />
 hmag  ... 2MASS H (mag) <br />
 kmag  ... 2MASS Ks (mag) <br />
+f062mag, f087mag, f106mag, f129mag, f146mag, f158mag, f184mag, f213mag ... Roman WFI filters (mag; only with grids that include them) <br />
 numax ... Frequency of maximum power (muHz) <br />
 dnu   ... Asteroseismic frequency of maximum power (muHz) <br />
 

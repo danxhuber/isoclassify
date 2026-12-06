@@ -151,6 +151,9 @@ def plothrd_auto(model,modelSel,input,mabs,mabse,ran,umran,d,g):
 
     plt.minorticks_on()
 
+# magnitudes used by plothrd (colour-colour and colour-magnitude panels)
+HRD_BANDS = ['gmag', 'rmag', 'imag', 'zmag', 'bpmag', 'gamag', 'rpmag', 'jmag', 'hmag', 'kmag']
+
 def plothrd(model,modelSel,um,input,mabs,mabse,ix,iy):
     plt.subplots_adjust(
         left=0.08, bottom=0.05, right=0.96, top=0.96, wspace=0.31, hspace=0.26

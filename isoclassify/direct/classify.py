@@ -12,6 +12,7 @@ import pdb
 from astropy.io import ascii
 import os
 from isoclassify import PACKAGEDIR
+from isoclassify.bands import BANDS, ext_key, bc_key
 
 def distance_likelihood(plx, plxe, ds):
     """Distance Likelihood
@@ -76,10 +77,12 @@ def stparas(input, dnumodel=-99, bcmodel=-99, dustmodel=-99, dnucor=-99,
     ## extinction coefficients
     extfactors=ext
 
-    if (len(band) == 4):
-        bd=band[0:1]
-    else:
-        bd=band[0:2]
+    # extinction-coefficient and bolometric-correction keys of the band (see bands.py)
+    if band not in BANDS:
+        raise ValueError(f'unknown band {band}; known bands: {list(BANDS)}')
+    band_ext, band_bc = ext_key(band), bc_key(band)
+    if band_bc not in bcmodel:
+        raise ValueError(f'band {band}: {band_bc} is not in the bolometric-correction grid')
 
     ######################################
     # case 1: input is parallax + colors #
@@ -90,7 +93,7 @@ def stparas(input, dnumodel=-99, bcmodel=-99, dustmodel=-99, dnucor=-99,
     logggrid = bcmodel['logggrid'][:]
     fehgrid = bcmodel['fehgrid'][:]
     avgrid = bcmodel['avgrid'][:]
-    bc_band = bcmodel['bc_'+bd][:]
+    bc_band = bcmodel[band_bc][:]
 
     if ((input.plx > 0.)):
         # load up bolometric correction grid
@@ -180,7 +183,7 @@ def stparas(input, dnumodel=-99, bcmodel=-99, dustmodel=-99, dnucor=-99,
         # NB the next line means that useav is not actually working yet
         if (useav > -99):
             ebvs = np.zeros(len(dsamp)) + useav
-        ext = extfactors['a'+bd]*ebvs
+        ext = extfactors[band_ext]*ebvs
 
         map = input.mag
         mape = input.mage

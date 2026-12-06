@@ -8,6 +8,7 @@ import mwdust
 from isoclassify import DATADIR
 
 from . import PACKAGEDIR
+from .bands import EXT_ANCHOR_WAVELENGTHS, EXT_INTERP_WAVELENGTHS
 
 def query_dustmodel_coords(ra,dec,dust):
     if dust == 'allsky':
@@ -87,4 +88,18 @@ def extinction(law):
             for line in f:
                 (key,val) = line.split(',')
                 out[key] = float(val)
+    return add_interpolated_coefficients(out)
+
+def add_interpolated_coefficients(out):
+    """Add coefficients for bands missing from an extinction-law file (e.g. Roman), interpolating the law's
+    own SDSS and 2MASS coefficients linearly in log(A/E(B-V)) versus log(wavelength); see bands.py."""
+    keys = [k for k in sorted(EXT_ANCHOR_WAVELENGTHS, key=EXT_ANCHOR_WAVELENGTHS.get) if k in out]
+    loglam = np.log10([EXT_ANCHOR_WAVELENGTHS[k] for k in keys])
+    logcoef = np.log10([out[k] for k in keys])
+    for key, lam in EXT_INTERP_WAVELENGTHS.items():
+        if key in out:
+            continue
+        if not (loglam[0] <= np.log10(lam) <= loglam[-1]):
+            raise ValueError(f'cannot interpolate extinction coefficient {key}: outside anchor wavelengths')
+        out[key] = float(10**np.interp(np.log10(lam), loglam, logcoef))
     return out
