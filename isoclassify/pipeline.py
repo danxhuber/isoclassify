@@ -381,13 +381,11 @@ class PipelineGrid(Pipeline):
             self.outputcols = dict(self.outputcols, iso_alpha='alpha')
 
     def needed_bands(self):
-        """Magnitudes the grid method needs for this star: bands with input photometry, the
-        distance band, and (when plotting) the bands shown in the HRD plot."""
+        """Magnitudes the grid method needs for this star: bands with input photometry and the
+        distance band (the HRD plot uses only these)."""
         bands = [b for b in BANDS if self.const[b] > -99]
         if pd.notnull(self.const['band']):
             bands.append(self.const['band'])
-        if self.plot:
-            bands += classify_grid.HRD_BANDS
         return [b for b in BANDS if b in bands]
 
     def run(self):

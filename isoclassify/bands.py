@@ -58,3 +58,20 @@ EXT_ANCHOR_WAVELENGTHS = {'au': 0.3557, 'ag': 0.4702, 'ar': 0.6176, 'ai': 0.7490
                           'aj': 1.235, 'ah': 1.662, 'ak': 2.159}
 EXT_INTERP_WAVELENGTHS = {'af062': 0.620, 'af087': 0.869, 'af106': 1.060, 'af129': 1.293,
                           'af146': 1.464, 'af158': 1.577, 'af184': 1.842, 'af213': 2.125}
+
+# Approximate effective wavelengths (micron) of all bands, used to order bands for the colour-colour panels
+# of the HRD plot. Johnson/Tycho: Bessell 2005; Gaia: EDR3 pivot wavelengths; SDSS, 2MASS, Roman as above.
+BAND_WAVELENGTHS = {
+    'bmag': 0.438, 'vmag': 0.545, 'btmag': 0.420, 'vtmag': 0.532,
+    'gmag': 0.4702, 'rmag': 0.6176, 'imag': 0.7490, 'zmag': 0.8947,
+    'jmag': 1.235, 'hmag': 1.662, 'kmag': 2.159,
+    'gamag': 0.622, 'bpmag': 0.511, 'rpmag': 0.777,
+}
+for _b in ROMAN_BANDS:
+    BAND_WAVELENGTHS[_b] = EXT_INTERP_WAVELENGTHS['a' + _b[:-3]]
+
+# Photometric systems, bands in wavelength order; the HRD plot builds colour-colour panels within a system
+PHOT_SYSTEMS = {
+    'Johnson': ['bmag', 'vmag'], 'Tycho': ['btmag', 'vtmag'], 'SDSS': ['gmag', 'rmag', 'imag', 'zmag'],
+    'Gaia': ['bpmag', 'gamag', 'rpmag'], '2MASS': ['jmag', 'hmag', 'kmag'], 'Roman': list(ROMAN_BANDS),
+}

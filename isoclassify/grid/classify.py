@@ -378,10 +378,9 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
 
     sig = 4.0
 
-    # magnitudes needed after reddening: bands with input photometry, the distance band, and the
-    # bands shown in the HRD plot. Only these are reddened and carried along (saves memory).
-    need_bands = [b for b in model_bands(model)
-                  if (getattr(input, b) > -99.0) or (b == band) or (plot and (b in HRD_BANDS))]
+    # magnitudes needed after reddening: bands with input photometry and the distance band (the
+    # HRD plot uses only these). Only these are reddened and carried along (saves memory).
+    need_bands = [b for b in model_bands(model) if (getattr(input, b) > -99.0) or (b == band)]
 
     def phot_select(mod, um=None):
         """Indices of the models in mod that pass the reddening-dependent cuts: absolute magnitude
@@ -823,7 +822,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
 
     # Plot HR diagrams
     if plot:
-        plothrd(model,mod,um,input,mabs,mabse,ix,iy)
+        plothrd(model, sel, prob, input, mabs, mabse, band, extfactors)
 
     return result
 
@@ -887,13 +886,6 @@ class ReddenedModels():
         if len(value) != len(self.idx):
             raise ValueError(f'{key}: {len(value)} values for {len(self.idx)} models')
         self.stored[key] = value
-
-    def subset(self, rows):
-        """The models with (row) indices rows, as a new ReddenedModels."""
-        new = ReddenedModels(self.model, self.idx[rows], self.iav[rows], self.avs, self.shifts,
-                             self.keys)
-        new.stored = dict((k, v[rows]) for k, v in self.stored.items())
-        return new
 
 # add extinction as a model parameter
 def reddening(model, um, avs, extfactors, bands, select):
