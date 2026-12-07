@@ -382,10 +382,20 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
     # HRD plot uses only these). Only these are reddened and carried along (saves memory).
     need_bands = [b for b in model_bands(model) if (getattr(input, b) > -99.0) or (b == band)]
 
+    # reddening-dependent cuts (band1, band2, lower, upper): lower < band1 - band2 < upper, or
+    # lower < band1 < upper if band2 is None. Absolute magnitude (if a parallax is given) and
+    # colours (only if no Teff constraint is given).
+    phot_cuts = []
+    if (mabs > -99.0):
+        phot_cuts.append((band, None, mabs - sig*mabse, mabs + sig*mabse))
+    if (input.teff == -99.0):
+        for (b1, b2), (col, cole, available) in colors.items():
+            if available:
+                phot_cuts.append((b1, b2, col - sig*cole, col + sig*cole))
+
     def phot_select(mod, um=None):
-        """Indices of the models in mod that pass the reddening-dependent cuts: absolute magnitude
-        (if a parallax is given) and colours (only if no Teff constraint is given). Only the models
-        with (sorted) indices um are considered; um=None means all models. The cuts are combined
+        """Indices of the models in mod that pass the cuts in phot_cuts. Only the models with
+        (sorted) indices um are considered; um=None means all models. The cuts are combined
         as boolean masks, which is faster than intersecting index arrays and gives the same,
         sorted indices."""
         def get(key):
@@ -393,15 +403,9 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
 
         ok = np.ones(len(get(band)) if um is None else len(um), dtype=bool)
 
-        if (mabs > -99.0):
-            m = get(band)
-            ok &= (m > mabs - sig*mabse) & (m < mabs + sig*mabse)
-
-        if (input.teff == -99.0):
-            for (b1, b2), (col, cole, available) in colors.items():
-                if available:
-                    c = get(b1) - get(b2)
-                    ok &= (c > col - sig*cole) & (c < col + sig*cole)
+        for b1, b2, lo, hi in phot_cuts:
+            v = get(b1) if b2 is None else get(b1) - get(b2)
+            ok &= (v > lo) & (v < hi)
 
         return np.flatnonzero(ok) if um is None else um[ok]
 
@@ -477,7 +481,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
             # user-specified reddening
             #if (useav > -99.0):
             #    avs = np.zeros(1) + useav
-            mod = reddening(model, um, avs, extfactors, need_bands, phot_select)
+            mod = reddening(model, um, avs, extfactors, need_bands, phot_select, phot_cuts)
 
         # otherwise, just redden each model according to the provided map
         else:
@@ -887,14 +891,53 @@ class ReddenedModels():
             raise ValueError(f'{key}: {len(value)} values for {len(self.idx)} models')
         self.stored[key] = value
 
+# |A_band1 - A_band2|/A_V below which a cut is treated as independent of Av in av_index_ranges
+AV_COEFF_TINY = 1e-9
+
+def av_index_ranges(mags, cuts, avs, kfac):
+    """For each model, the range of Av indices (into the equally spaced avs) for which the model
+    may pass the cuts (see phot_cuts in classify). Each cut is linear in Av (the reddened
+    magnitude or colour is the unreddened one plus Av times kfac, the extinction coefficient
+    relative to A_V), so the Av that pass form an interval, computed here directly instead of
+    testing every Av. The ranges are widened by one Av step on each side, so they include every
+    Av that passes when the cuts are evaluated exactly (rounding errors are much smaller than a
+    step). Returns the indices of the models with a non-empty range, and the first and last Av
+    index of each range."""
+    n = len(next(iter(mags.values())))
+    a_lo = np.full(n, -np.inf)
+    a_hi = np.full(n, np.inf)
+    for b1, b2, lo, hi in cuts:
+        v0 = mags[b1] if b2 is None else mags[b1] - mags[b2]
+        kd = kfac[b1] - (0.0 if b2 is None else kfac[b2])
+        if abs(kd) > AV_COEFF_TINY:
+            r1, r2 = (lo - v0)/kd, (hi - v0)/kd
+            if kd < 0:
+                r1, r2 = r2, r1
+            np.maximum(a_lo, r1, out=a_lo)
+            np.minimum(a_hi, r2, out=a_hi)
+        else:
+            # (practically) independent of Av: all Av or none, with a margin for rounding
+            eps = 1e-9*(abs(lo) + abs(hi) + 1.0)
+            a_lo[~((v0 > lo - eps) & (v0 < hi + eps))] = np.inf
+        del v0
+    nav = len(avs)
+    dav = (avs[-1] - avs[0])/(nav - 1)
+    ilo = np.clip(np.ceil((a_lo - avs[0])/dav) - 1, 0, nav)
+    ihi = np.clip(np.floor((a_hi - avs[0])/dav) + 1, -1, nav - 1)
+    del a_lo, a_hi
+    ok = (ilo <= ihi)
+    return np.flatnonzero(ok), ilo[ok].astype(np.int16), ihi[ok].astype(np.int16)
+
 # add extinction as a model parameter
-def reddening(model, um, avs, extfactors, bands, select):
+def reddening(model, um, avs, extfactors, bands, select, cuts):
     """Redden the pre-selected models (indices um) by each Av in avs. The reddening-dependent cuts
     (select, see phot_select in classify) are applied separately for each Av, and only the
-    (model, Av) pairs that pass are kept, as indices (see ReddenedModels). The rows are in the same
-    order (Av, then model index) and the reddened magnitudes are the same as when reddening all
-    models first and cutting afterwards, so the results are the same. Only the magnitudes in bands
-    are reddened."""
+    (model, Av) pairs that pass are kept, as indices (see ReddenedModels). To save time, select is
+    evaluated at each Av only for the models whose Av range from av_index_ranges (computed from
+    cuts, the cuts that select applies) includes that Av; the other models cannot pass. The rows
+    are in the same order (Av, then model index) and the reddened magnitudes are the same as when
+    reddening all models first and cutting afterwards, so the results are the same. Only the
+    magnitudes in bands are reddened."""
 
     av = extfactors['av']
     full = (len(um) == len(model['teff']))
@@ -904,17 +947,26 @@ def reddening(model, um, avs, extfactors, bands, select):
     mags = dict((cmag, model[cmag] if full else model[cmag][um]) for cmag in bands)
     shifts = dict((cmag, avs*extfactors[ext_key(cmag)]/av) for cmag in bands)
 
+    # models that may pass the cuts, and their range of Av indices
+    if (len(avs) > 1):
+        kfac = dict((cmag, extfactors[ext_key(cmag)]/av) for cmag in bands)
+        cand, ilo, ihi = av_index_ranges(mags, cuts, avs, kfac)
+    else:
+        cand = np.arange(len(um))
+        ilo, ihi = np.zeros(len(um), dtype=np.int16), np.zeros(len(um), dtype=np.int16)
+
     # model-grid indices of the models that pass the cuts at each Av
     itype = np.int32 if (len(model['teff']) < 2**31) else np.int64
     keep = []
     for i in range(0,len(avs)):
         # NB: in reality, the model mags should also be Av-dependent;
         # hopefully a small effect!
-        red = dict((cmag, mags[cmag] + shifts[cmag][i]) for cmag in bands)
-        sel = select(red)
+        c = cand[(ilo <= i) & (ihi >= i)]
+        red = dict((cmag, mags[cmag][c] + shifts[cmag][i]) for cmag in bands)
+        sel = c[select(red)]
         keep.append((sel if full else um[sel]).astype(itype))
-        del red
-    del mags
+        del red, c
+    del mags, cand, ilo, ihi
 
     print('number of models incl reddening (before phot constraints):',len(um)*len(avs))
 

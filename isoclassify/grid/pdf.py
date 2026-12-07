@@ -7,6 +7,32 @@ import time
 from scipy.interpolate import interp1d
 import pandas as pd
 
+DIGITIZE_CHUNK = 2**22   # values per chunk in digitize_uniform (bounds the temporary arrays)
+
+def digitize_uniform(x, xax):
+    """Same as np.digitize(x, xax) (xax[i-1] <= x < xax[i]) for equally spaced, increasing bins
+    xax (e.g. from np.arange), but faster for large x: the bin is computed arithmetically and then
+    corrected by comparing with the bin edges themselves, so the result is exact."""
+    n = len(xax)
+    if (n < 2) or np.isnan(x).any():
+        return np.digitize(x, xax)
+    step = (xax[-1] - xax[0]) / (n - 1)
+    out = np.empty(len(x), dtype=np.intp)
+    for i0 in range(0, len(x), DIGITIZE_CHUNK):
+        xs = x[i0:i0 + DIGITIZE_CHUNK]
+        c = np.clip(np.floor((xs - xax[0]) / step) + 1, 0, n).astype(np.intp)
+        for _ in range(4):
+            lo = (c > 0) & (xs < xax[np.maximum(c - 1, 0)])
+            c[lo] -= 1
+            hi = (c < n) & (xs >= xax[np.minimum(c, n - 1)])
+            c[hi] += 1
+            if not (lo.any() or hi.any()):
+                break
+        else:
+            c = np.digitize(xs, xax)
+        out[i0:i0 + DIGITIZE_CHUNK] = c
+    return out
+
 def binpdf(x,y,step,iname,dustmodel):
     if np.max(x) - np.min(x) < step: # Ensure step sizes are smaller than the input array value differences
         step = (np.max(x) - np.min(x))/10.
@@ -19,7 +45,7 @@ def binpdf(x,y,step,iname,dustmodel):
         xax = np.concatenate((xax[:50],xax[50]+np.arange(67)*0.25))
 
     elif ( (isinstance(dustmodel,pd.DataFrame) == False) & (fnmatch.fnmatch(iname,'*avs*'))):
-        grid=np.unique(x)
+        grid=np.unique(pd.unique(x))   # same as np.unique(x), but hashes instead of sorting all of x
         spacing=grid[1]-grid[0]
         xax = np.arange(grid[0]-spacing/4.,grid[len(grid)-1]+spacing/4.,spacing)
         step=spacing
@@ -31,9 +57,16 @@ def binpdf(x,y,step,iname,dustmodel):
 
     # sum of y in each bin i = 1..len(xax). Sorting y once by bin and summing each bin's contiguous
     # slice uses the same elements in the same order as y[digitized == i].sum(), so the sums are the
-    # same, but avoids a pass over all models for every bin.
-    digitized = np.digitize(x, xax)
-    order = np.argsort(digitized, kind='stable')
+    # same, but avoids a pass over all models for every bin. The bins are equally spaced except for
+    # age; the stable sort of 16-bit bin indices uses radix sort (much faster, same order).
+    if fnmatch.fnmatch(iname,'*age*'):
+        digitized = np.digitize(x, xax)
+    else:
+        digitized = digitize_uniform(x, xax)
+    if len(xax) < np.iinfo(np.uint16).max:
+        order = np.argsort(digitized.astype(np.uint16), kind='stable')
+    else:
+        order = np.argsort(digitized, kind='stable')
     ysort = y[order]
     del order
     start = np.concatenate(([0], np.cumsum(np.bincount(digitized, minlength=len(xax)+2))))
