@@ -75,11 +75,16 @@ class obsdata():
         self.alpha = -99.0
         self.alphae = -99.0
 
-        # maximum Av for the extinction fit (dust=none); -99: use AVMAX_DEFAULT
+        # maximum Av and number of Av values for the extinction fit (dust=none); -99: use
+        # AVMAX_DEFAULT and AV_STEPS
         self.avmax = -99.0
+        self.avsteps = -99
 
     def addavmax(self,value):
         self.avmax = value
+
+    def addavsteps(self,value):
+        self.avsteps = value
 
     def addalpha(self,value,sigma):
         self.alpha = value
@@ -246,11 +251,15 @@ class resdata():
 # unless the input provides alpha and alpha_err
 ALPHA_PRIOR = (0.0, 0.1)
 
-# extinction fit without a dust map: number of Av values, default maximum Av, and the ratio of the
-# Av posterior at the largest Av to its peak above which a warning is printed
+# extinction fit without a dust map: default number of Av values (and the smallest allowed), default
+# maximum Av, the ratio of the Av posterior at the largest Av to its peak above which a warning is
+# printed, and the ratio of the Av step to the Av posterior width (mean of the two 1-sigma errors)
+# above which a warning is printed (coarser steps bias the Av median, ~0.3 sigma at a ratio of ~0.5)
 AV_STEPS = 100
+AV_STEPS_MIN = 10
 AVMAX_DEFAULT = 1.0
 AV_EDGE_WARN = 0.1
+AV_STEP_WARN = 1./3.
 
 class extinction():
     def __init__(self):
@@ -306,16 +315,26 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
     if pd.notnull(band) and (band not in model):
         raise ValueError(f'band {band} is not in the model grid')
 
-    # Av grid for the extinction fit (no dust map): AV_STEPS values from -0.1*avmax to avmax, so the
-    # step is ~1% of the range (coarse for highly reddened stars, fine for nearby ones)
+    # Av grid for the extinction fit (no dust map): avsteps values from -0.1*avmax to avmax (default
+    # AV_STEPS, i.e. a step of ~1% of the range: coarse for highly reddened stars, fine for nearby
+    # ones). The run time scales roughly linearly with avsteps.
     fit_av = (isinstance(dustmodel,pd.DataFrame) == False)
     if (input.avmax > -99.0) and (input.avmax <= 0.0):
         raise ValueError(f'avmax must be positive, got {input.avmax}')
+    if (input.avsteps > -99) and ((input.avsteps != int(input.avsteps)) or
+                                  (input.avsteps < AV_STEPS_MIN)):
+        raise ValueError(f'avsteps must be an integer >= {AV_STEPS_MIN}, got {input.avsteps}')
     if fit_av:
         avmax = input.avmax if (input.avmax > -99.0) else AVMAX_DEFAULT
-        avs = np.linspace(-0.1*avmax, avmax, AV_STEPS)
-    elif (input.avmax > -99.0):
-        print('avmax is ignored: Av is taken from the dust map')
+        avsteps = int(input.avsteps) if (input.avsteps > -99) else AV_STEPS
+        avs = np.linspace(-0.1*avmax, avmax, avsteps)
+        print('Av grid: {} values from {:.4f} to {:.4f} (step {:.4f})'.format(
+            avsteps, avs[0], avs[-1], avs[1] - avs[0]))
+    else:
+        if (input.avmax > -99.0):
+            print('avmax is ignored: Av is taken from the dust map')
+        if (input.avsteps > -99):
+            print('avsteps is ignored: Av is taken from the dust map')
 
     # grids with an [alpha/Fe] dimension get the [alpha/Fe] prior and weights
     has_alpha = ('alpha' in model)
@@ -720,6 +739,18 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
             del xj
 
         print(names[j], res, err1, err2)
+
+        # warn if the Av grid is coarse compared with the width of the Av posterior
+        if fit_av and (names[j] == 'avs'):
+            dav = avs[1] - avs[0]
+            avwidth = 0.5*(err1 + err2)
+            if (dav > AV_STEP_WARN*avwidth):
+                print('WARNING: the Av step ({:.4f}) is {} the width of the Av posterior ({:.4f}; '
+                      'warning above {:.0%}); the posteriors may be biased, consider a larger '
+                      'avsteps (or a smaller avmax)'.format(
+                          dav, '{:.0%} of'.format(dav/avwidth) if (avwidth > 0) else 'larger than',
+                          avwidth, AV_STEP_WARN))
+
         setattr(result, names[j], res)
         setattr(result, names[j]+'ep', err1)
         setattr(result, names[j]+'em', err2)

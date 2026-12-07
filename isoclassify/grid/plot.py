@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 
 from matplotlib.patches import Patch
 from matplotlib.lines import Line2D
+from matplotlib.colors import to_rgb
 from scipy.ndimage import gaussian_filter
 from .priors import *
 from ..bands import BANDS, BAND_WAVELENGTHS, PHOT_SYSTEMS, ext_key
@@ -82,14 +83,18 @@ def plotposterior_sec(x,y,res,err1,err2,names,j,ix,iy):
 
 # ------------------------------------------------------------------------------------------------
 # HRD plot: the models that match the observational constraints, shown as the posterior (filled
-# contours enclosing 68% and 95% of the probability) over the model grid (grey density image of
-# all models, unreddened). Panels: HR diagram (Teff-L), Teff-logg (Teff-numax if numax is given),
+# contours enclosing 68% and 95% of the probability) over the model grid (density image of all
+# models, unreddened, with dwarfs in blue and giants in red as in the original plot). Panels: HR diagram (Teff-L), Teff-logg (Teff-numax if numax is given),
 # a colour-magnitude diagram in the distance band, and colour-colour diagrams built from the
 # input photometry only.
 
 MAX_CC_PANELS = 6        # maximum number of colour-colour panels
 MIN_WAVE_RATIO = 1.05    # bands closer in wavelength than this are not combined into a colour
-GRID_BINS = 150          # bins per axis of the grey model-grid image
+GRID_BINS = 150          # bins per axis of the model-grid image
+LOGG_GIANT = 3.5         # models with log g below this are shown as giants, the others as dwarfs
+DWARF_COLOR = '#2166ac'  # model-grid colours; overlapping dwarfs and giants are mixed
+GIANT_COLOR = '#d6604d'
+GRID_SHADE = (0.12, 0.6) # opacity of the grid colours for the least and most populated cells
 POST_BINS = 60           # bins per axis of the posterior histogram (before smoothing)
 POST_SMOOTH = 0.8        # Gaussian smoothing of the posterior histogram (bins)
 POST_FRACS = (0.95, 0.68)
@@ -97,8 +102,8 @@ ARROW_AVS = (0.1, 0.2, 0.5, 1.0, 2.0, 5.0)   # A_V of the reddening vector, the 
 ARROW_MAX_FRAC = 0.3     # maximum length of the reddening vector (fraction of the panel)
 VIEW_ZOOM = 3.0          # panel range: VIEW_ZOOM x the posterior (and data) range, but at least
 VIEW_MIN_FRAC = 0.2      # VIEW_MIN_FRAC of the range of the model grid, for context
-POST_COLORS = ('#9ecae1', '#2171b5')
-OBS_COLOR = '#d62728'
+POST_COLORS = ('#969696', '#252525')
+OBS_COLOR = '#1a9850'
 
 NUMAXSUN, GSUN, TEFFSUN = 3090.0, 27420.010, 5772.0
 
@@ -285,8 +290,23 @@ def name(b):
               'bpmag': 'BP', 'rpmag': 'RP'}
     return labels.get(b, b[:-3].upper())
 
-def plot_panel(ax, p, model, sel, prob):
-    """Draw one HRD panel: grey model grid, posterior contours, observed values, reddening vector."""
+def grid_image(n, ngiant):
+    """RGBA image (ny, nx, 4) of the model grid from the number of models n and of giants ngiant
+    per cell (nx, ny): the colour goes from DWARF_COLOR to GIANT_COLOR with the fraction of giants,
+    its opacity (blended with white) increases with log n; empty cells are transparent."""
+    t = np.log10(np.maximum(n, 1.0)) / np.log10(max(n.max(), 2.0))
+    shade = GRID_SHADE[0] + (GRID_SHADE[1] - GRID_SHADE[0]) * t
+    frac = ngiant / np.maximum(n, 1.0)
+    base = ((1.0 - frac)[..., None] * np.array(to_rgb(DWARF_COLOR)) +
+            frac[..., None] * np.array(to_rgb(GIANT_COLOR)))
+    rgba = np.empty(n.shape + (4,))
+    rgba[..., :3] = 1.0 - shade[..., None] * (1.0 - base)
+    rgba[..., 3] = (n > 0)
+    return np.transpose(rgba, (1, 0, 2))
+
+def plot_panel(ax, p, model, giant, sel, prob):
+    """Draw one HRD panel: model grid (giant: boolean array, True for giants), posterior contours,
+    observed values, reddening vector."""
     gx, gy = p['x'](model.__getitem__), p['y'](model.__getitem__)
     px, py = p['x'](sel), p['y'](sel)
     ox, oxe, oy, oye = p['obs']
@@ -302,14 +322,12 @@ def plot_panel(ax, p, model, sel, prob):
         ranges.append(padded(view_range(np.percentile(g[::10], [0.5, 99.5]), roi), 0.03))
     xr, yr = ranges
 
-    # model grid: log number of models per cell
+    # model grid: number of models and of giants per cell
     hg = hist2d(gx, gy, xr, yr, GRID_BINS, GRID_BINS)
+    hgiant = hist2d(gx, gy, xr, yr, GRID_BINS, GRID_BINS, giant)
     del gx, gy
-    img = np.ma.masked_equal(np.log10(np.maximum(hg, 1.0)) + 1.0, 0.0)
-    img.mask |= (hg == 0)
-    ax.imshow(img.T, origin='lower', extent=[xr[0], xr[1], yr[0], yr[1]], aspect='auto',
-              cmap='Greys', vmin=-1.5 * img.max(), vmax=2.5 * img.max(), interpolation='nearest',
-              zorder=0)
+    ax.imshow(grid_image(hg, hgiant), origin='lower', extent=[xr[0], xr[1], yr[0], yr[1]],
+              aspect='auto', interpolation='nearest', zorder=0)
 
     # posterior: smoothed weighted histogram, filled contours at the 95% and 68% levels
     hp = hist2d(px, py, pxr, pyr, POST_BINS, POST_BINS, prob)
@@ -368,11 +386,16 @@ def plothrd(model, sel, prob, input, mabs, mabse, band, extfactors):
     fig = plt.figure('hrd')
     fig.clf()
     fig.set_size_inches(4.2 * ncols, 3.8 * nrows)
+    giant = (model['logg'] < LOGG_GIANT)
+    light = lambda c: tuple(1.0 - GRID_SHADE[1] * (1.0 - np.array(to_rgb(c))))
     for k, p in enumerate(panels):
         ax = fig.add_subplot(nrows, ncols, k + 1)
-        plot_panel(ax, p, model, sel, prob)
+        plot_panel(ax, p, model, giant, sel, prob)
         if k == 0:
-            handles = [Patch(color='0.75', label='model grid (A$_V$=0)'),
+            handles = [Patch(color=light(DWARF_COLOR),
+                             label='grid dwarfs (log g$\\geq${:g}, A$_V$=0)'.format(LOGG_GIANT)),
+                       Patch(color=light(GIANT_COLOR),
+                             label='grid giants (log g<{:g}, A$_V$=0)'.format(LOGG_GIANT)),
                        Patch(color=POST_COLORS[1], label='posterior 68%'),
                        Patch(color=POST_COLORS[0], label='posterior 95%'),
                        Line2D([], [], color=OBS_COLOR, marker='o', ms=3, label='observed')]

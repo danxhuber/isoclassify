@@ -146,6 +146,11 @@ class Pipeline(object):
         if ('avmax' in star) and pd.notnull(star['avmax']):
             self.avmax = float(star['avmax'])
 
+        # number of Av values for that fit (optional column; -99: use classify_grid.AV_STEPS)
+        self.avsteps = -99
+        if ('avsteps' in star) and pd.notnull(star['avsteps']):
+            self.avsteps = float(star['avsteps'])
+
         const = {}
         for key in CONSTRAINTS:
             if key in star:
@@ -168,6 +173,7 @@ class Pipeline(object):
         self.const['dec'] = star['dec']
         self.const['band'] = star['band']
         self.const['avmax'] = self.avmax
+        self.const['avsteps'] = self.avsteps
 
         self.pdffn = os.path.join(self.outdir,'output.pdf')
         self.csvfn = os.path.join(self.outdir,'output.csv')
@@ -210,6 +216,7 @@ class Pipeline(object):
 
     def addavmax(self,x):
         x.addavmax(self.avmax)
+        x.addavsteps(self.avsteps)
 
     def addalpha(self,x):
         x.addalpha(self.const['alpha'], self.const['alpha_err'])
@@ -257,6 +264,7 @@ class Pipeline(object):
         print("bcgrid:", self.bcgrid)
         print("band:", self.const['band'])
         print("avmax:", self.avmax)
+        print("avsteps:", self.avsteps)
         
         if pd.isnull(self.dust):
             self.dust=-99
