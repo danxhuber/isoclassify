@@ -91,55 +91,16 @@ def scrape_output(args):
     df = isoclassify.pipeline.scrape_csv(path)
     df.to_csv(args.csvfn,index=False)
 
-'''
-def read_modelGrid():
-    fn = os.path.join(DATADIR,'parsec.h5')
-    modfile = h5py.File(fn,'r', driver='core', backing_store=False)
-    model = {'age':np.array(modfile['age']),\
-    'mass':np.array(modfile['mass']),\
-    'feh_init':np.array(modfile['feh']),\
-    'feh':np.array(modfile['feh_act']),\
-    'teff':np.array(modfile['teff']),\
-    'logg':np.array(modfile['logg']),\
-    'rad':np.array(modfile['rad']),\
-    'lum':np.array(modfile['rad']),\
-    'rho':np.array(modfile['rho']),\
-    'dage':np.array(modfile['dage']),\
-    'dmass':np.array(modfile['dmass']),\
-    'dfeh':np.array(modfile['dfeh']),\
-    'eep':np.array(modfile['eep']),\
-    'bmag':np.array(modfile['bmag']),\
-    'vmag':np.array(modfile['vmag']),\
-    'btmag':np.array(modfile['btmag']),\
-    'vtmag':np.array(modfile['vtmag']),\
-    'gmag':np.array(modfile['gmag']),\
-    'rmag':np.array(modfile['rmag']),\
-    'imag':np.array(modfile['imag']),\
-    'zmag':np.array(modfile['zmag']),\
-    'jmag':np.array(modfile['jmag']),\
-    'hmag':np.array(modfile['hmag']),\
-    'kmag':np.array(modfile['kmag']),\
-    'bpmag':np.array(modfile['bpmag']),\
-    'gamag':np.array(modfile['gamag']),\
-    'rpmag':np.array(modfile['rpmag']),\
-    'fdnu':np.array(modfile['fdnu']),\
-    'avs':np.zeros(len(np.array(modfile['gamag']))),\
-    'dis':np.zeros(len(np.array(modfile['gamag'])))}
+def read_modelGrid(grid):
+    """Read the model grid DATADIR/<grid>.h5 (all magnitudes it contains; see bands.py)."""
+    return isoclassify.pipeline.load_model_grid(os.path.join(DATADIR, grid+'.h5'))
 
-    model['rho'] = np.log10(model['rho'])
-    model['lum'] = model['rad']**2*(model['teff']/5772.)**4
-    model['avs']=np.zeros(len(model['teff']))
-    model['dis']=np.zeros(len(model['teff']))
-
-    return model
-'''
-
-def memmap_grid():
+def memmap_grid(grid):
     # Now define tempfiles to load into memory for multiple child processes:
     temp_folder = os.path.join(DATADIR,'tmp')
     if (os.path.exists(temp_folder) == False):
         os.mkdir(temp_folder)
-    filename_model = os.path.join(temp_folder, 'isoclassify_modelGrid.mmap')
+    filename_model = os.path.join(temp_folder, 'isoclassify_modelGrid_'+grid+'.mmap')
 
     if os.path.exists(filename_model):
         # If the memmapped file exists, do not read in model grid:
@@ -148,7 +109,7 @@ def memmap_grid():
 
     else:
         # Otherwise, read model grid file:
-        modelGridIn = read_modelGrid()
+        modelGridIn = read_modelGrid(grid)
 
         # Dump memory contents to memory-mapped file:
         _model = dump(modelGridIn, filename_model)
@@ -174,7 +135,11 @@ def run_multi(args):
     df['outdir'] = args.baseoutdir + '/' + df['id_starname']
 
     if args.method == 'grid':
-        modelGridIn = memmap_grid()
+        # all stars are run with one model grid, given by the 'grid' column
+        grids = df['grid'].dropna().unique()
+        if len(grids) != 1:
+            raise ValueError(f"run-multi needs the same grid for all stars; found {list(grids)}")
+        modelGridIn = memmap_grid(grids[0])
         # Run pipeline in parallel with memmapped model grid:
         Parallel(n_jobs=args.cpuCount, max_nbytes=None, verbose=10)(delayed(isoclassify.pipeline.runMulti)(modelGridIn, **dict(**row,**vars(args))) for i,row in df.iterrows())
     else:

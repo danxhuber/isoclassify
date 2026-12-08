@@ -10,6 +10,7 @@ from itertools import product
 from .pdf import *  # part of isoclassify package (to do make explicit import)
 from .priors import * # part of isoclassify package (to do make explicit import)
 from .plot import * # part of isoclassify package (to do make explicit import)
+from ..bands import BANDS, ROMAN_BANDS, COLORS, ext_key
 
 class obsdata():
     def __init__(self):
@@ -61,10 +62,33 @@ class obsdata():
         self.rpmag = -99.0
         self.rpmage = -99.0
 
+        for band in ROMAN_BANDS:
+            setattr(self, band, -99.0)
+            setattr(self, band+'e', -99.0)
+
         self.numax = -99.0
         self.numaxe = -99.0
         self.dnu = -99.0
         self.dnue = -99.0
+
+        # [alpha/Fe] constraint; if not given, ALPHA_PRIOR is used for grids with an [alpha/Fe] dimension
+        self.alpha = -99.0
+        self.alphae = -99.0
+
+        # maximum Av and number of Av values for the extinction fit (dust=none); -99: use
+        # AVMAX_DEFAULT and AV_STEPS
+        self.avmax = -99.0
+        self.avsteps = -99
+
+    def addavmax(self,value):
+        self.avmax = value
+
+    def addavsteps(self,value):
+        self.avsteps = value
+
+    def addalpha(self,value,sigma):
+        self.alpha = value
+        self.alphae = sigma
 
     def addspec(self,value,sigma):
         self.teff = value[0]
@@ -115,6 +139,11 @@ class obsdata():
         self.bpmage = sigma[1]
         self.rpmag = value[2]
         self.rpmage = sigma[2]
+
+    def addroman(self,value,sigma):
+        for i, band in enumerate(ROMAN_BANDS):
+            setattr(self, band, value[i])
+            setattr(self, band+'e', sigma[i])
 
     def addplx(self,value,sigma):
         self.plx = value
@@ -213,6 +242,25 @@ class resdata():
         self.masssecpx = 0.0
         self.masssecpy = 0.0
 
+        # [alpha/Fe] posterior (grids with an [alpha/Fe] dimension): weighted mean and standard deviation
+        self.alpha = 0.0
+        self.alphaep = 0.0
+        self.alphaem = 0.0
+
+# default Gaussian [alpha/Fe] prior (mean, sigma), used for grids with an [alpha/Fe] dimension
+# unless the input provides alpha and alpha_err
+ALPHA_PRIOR = (0.0, 0.1)
+
+# extinction fit without a dust map: default number of Av values (and the smallest allowed), default
+# maximum Av, the ratio of the Av posterior at the largest Av to its peak above which a warning is
+# printed, and the ratio of the Av step to the Av posterior width (mean of the two 1-sigma errors)
+# above which a warning is printed (coarser steps bias the Av median, ~0.3 sigma at a ratio of ~0.5)
+AV_STEPS = 100
+AV_STEPS_MIN = 10
+AVMAX_DEFAULT = 1.0
+AV_EDGE_WARN = 0.1
+AV_STEP_WARN = 1./3.
+
 class extinction():
     def __init__(self):
         self.ab = 1.3454449
@@ -260,65 +308,56 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
     ## class containing output results
     result = resdata()
 
-    # calculate colors + errors:
-    bvcol = input.bmag - input.vmag
-    bvtcol = input.btmag - input.vtmag
-    grcol = input.gmag - input.rmag
-    ricol = input.rmag - input.imag
-    izcol = input.imag - input.zmag
-    gicol = input.gmag - input.imag
-    rzcol = input.rmag - input.zmag
-    gzcol = input.gmag - input.zmag
-    jhcol = input.jmag - input.hmag
-    hkcol = input.hmag - input.kmag
-    jkcol = input.jmag - input.kmag
-    bpgacol = input.bpmag - input.gamag
-    garpcol = input.gamag - input.rpmag
-    bprpcol = input.bpmag - input.rpmag
-    vjcol = input.vmag - input.jmag
-    vtjcol = input.vtmag - input.jmag
-    gjcol = input.gmag - input.jmag
-    rjcol = input.rmag - input.jmag
-    vkcol = input.vmag - input.kmag
-    vtkcol = input.vtmag - input.kmag
-    gkcol = input.gmag - input.kmag
-    rkcol = input.rmag - input.kmag
-    gajcol = input.gamag - input.jmag
-    gakcol = input.gamag - input.kmag
+    # check that every band with input photometry exists in the model grid
+    for b in BANDS:
+        if (getattr(input, b) > -99.0) and (b not in model):
+            raise ValueError(f'input photometry in {b}, but the model grid has no {b}')
+    if pd.notnull(band) and (band not in model):
+        raise ValueError(f'band {band} is not in the model grid')
 
-    bvcole = np.sqrt(input.bmage**2 + input.vmage**2)
-    bvtcole = np.sqrt(input.btmage**2 + input.vtmage**2)
-    grcole = np.sqrt(input.gmage**2 + input.rmage**2)
-    ricole = np.sqrt(input.rmage**2 + input.image**2)
-    izcole = np.sqrt(input.image**2 + input.zmage**2)
-    gicole = np.sqrt(input.gmage**2 + input.image**2)
-    rzcole = np.sqrt(input.rmage**2 + input.zmage**2)
-    gzcole = np.sqrt(input.gmage**2 + input.zmage**2)
-    jhcole = np.sqrt(input.jmage**2 + input.hmage**2)
-    hkcole = np.sqrt(input.hmage**2 + input.kmage**2)
-    jkcole = np.sqrt(input.jmage**2 + input.kmage**2)
-    bpgacole = np.sqrt(input.bpmage**2 + input.gamage**2)
-    garpcole = np.sqrt(input.gamage**2 + input.rpmage**2)
-    bprpcole = np.sqrt(input.bpmage**2 + input.rpmage**2)
-    vjcole = np.sqrt(input.vmage**2 + input.jmage**2)
-    vtjcole = np.sqrt(input.vtmage**2 + input.jmage**2)
-    gjcole = np.sqrt(input.gmage**2 + input.jmage**2)
-    rjcole = np.sqrt(input.rmage**2 + input.jmage**2)
-    vkcole = np.sqrt(input.vmage**2 + input.kmage**2)
-    vtkcole = np.sqrt(input.vtmage**2 + input.kmage**2)
-    gkcole = np.sqrt(input.gmage**2 + input.kmage**2)
-    rkcole = np.sqrt(input.rmage**2 + input.kmage**2)
-    gajcole = np.sqrt(input.gamage**2 + input.jmage**2)
-    gakcole = np.sqrt(input.gamage**2 + input.kmage**2)
+    # Av grid for the extinction fit (no dust map): avsteps values from -0.1*avmax to avmax (default
+    # AV_STEPS, i.e. a step of ~1% of the range: coarse for highly reddened stars, fine for nearby
+    # ones). The run time scales roughly linearly with avsteps.
+    fit_av = (isinstance(dustmodel,pd.DataFrame) == False)
+    if (input.avmax > -99.0) and (input.avmax <= 0.0):
+        raise ValueError(f'avmax must be positive, got {input.avmax}')
+    if (input.avsteps > -99) and ((input.avsteps != int(input.avsteps)) or
+                                  (input.avsteps < AV_STEPS_MIN)):
+        raise ValueError(f'avsteps must be an integer >= {AV_STEPS_MIN}, got {input.avsteps}')
+    if fit_av:
+        avmax = input.avmax if (input.avmax > -99.0) else AVMAX_DEFAULT
+        avsteps = int(input.avsteps) if (input.avsteps > -99) else AV_STEPS
+        avs = np.linspace(-0.1*avmax, avmax, avsteps)
+        print('Av grid: {} values from {:.4f} to {:.4f} (step {:.4f})'.format(
+            avsteps, avs[0], avs[-1], avs[1] - avs[0]))
+    else:
+        if (input.avmax > -99.0):
+            print('avmax is ignored: Av is taken from the dust map')
+        if (input.avsteps > -99):
+            print('avsteps is ignored: Av is taken from the dust map')
+
+    # grids with an [alpha/Fe] dimension get the [alpha/Fe] prior and weights
+    has_alpha = ('alpha' in model)
+    if (input.alpha > -99.0) and not has_alpha:
+        raise ValueError('input [alpha/Fe] given, but the model grid has no [alpha/Fe] dimension')
+
+    # calculate colors + errors: {(band1, band2): (color, error, available)}
+    colors = {}
+    for b1, b2 in COLORS:
+        m1, m2 = getattr(input, b1), getattr(input, b2)
+        e1, e2 = getattr(input, b1+'e'), getattr(input, b2+'e')
+        colors[(b1, b2)] = [m1 - m2, np.sqrt(e1**2 + e2**2), (m1 > -99.0) & (m2 > -99.0)]
 
     # Compute extra color error term based on underestimation of stellar teff errors with nominal 2% error floor:
     if ((input.gmag > -99.0) & (input.kmag > -99.0)):
+        gkcol, gkcole = colors[('gmag', 'kmag')][:2]
         gkexcole = compute_extra_gk_color_error(gkcol)
-	# Determine which gK error term is greater and use that one:
+        # Determine which gK error term is greater and use that one:
         print("g - K error from photometry: ",gkcole)
         print("g - K error from best-fit polynomial: ",gkexcole)
         gkcole = max(gkcole,gkexcole)
         print("Using g - K error: ",gkcole)
+        colors[('gmag', 'kmag')][1] = gkcole
 
     # apparent mag to use for distance estimation. set by "band" input
     redmap = -99.0 
@@ -342,8 +381,9 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
             (-5.0 / (input.plx * np.log(10)))**2 * input.plxe**2
             + redmape**2 + bcerr**2)
 
-        # Also compute extra error term for M-dwarfs with K band mags only:
-        if (mabs > 4.0) and (input.kmag > -99.0):
+        # Also compute extra error term for M-dwarfs, only when K band is used for the absolute
+        # magnitude (mabs is then M_K; the polynomial is calibrated in M_K):
+        if (band == 'kmag') and (mabs > 4.0):
             print("M-dwarf with K band magnitude detected!")
             mabseex = compute_extra_MK_error(mabs)
             print("M_K from photometry: ",mabse)
@@ -355,8 +395,40 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         mabse = -99.0
 
 
-    # pre-select model grid; first only using reddening-independent quantities
     sig = 4.0
+
+    # magnitudes needed after reddening: bands with input photometry and the distance band (the
+    # HRD plot uses only these). Only these are reddened and carried along (saves memory).
+    need_bands = [b for b in model_bands(model) if (getattr(input, b) > -99.0) or (b == band)]
+
+    # reddening-dependent cuts (band1, band2, lower, upper): lower < band1 - band2 < upper, or
+    # lower < band1 < upper if band2 is None. Absolute magnitude (if a parallax is given) and
+    # colours (only if no Teff constraint is given).
+    phot_cuts = []
+    if (mabs > -99.0):
+        phot_cuts.append((band, None, mabs - sig*mabse, mabs + sig*mabse))
+    if (input.teff == -99.0):
+        for (b1, b2), (col, cole, available) in colors.items():
+            if available:
+                phot_cuts.append((b1, b2, col - sig*cole, col + sig*cole))
+
+    def phot_select(mod, um=None):
+        """Indices of the models in mod that pass the cuts in phot_cuts. Only the models with
+        (sorted) indices um are considered; um=None means all models. The cuts are combined
+        as boolean masks, which is faster than intersecting index arrays and gives the same,
+        sorted indices."""
+        def get(key):
+            return mod[key] if um is None else mod[key][um]
+
+        ok = np.ones(len(get(band)) if um is None else len(um), dtype=bool)
+
+        for b1, b2, lo, hi in phot_cuts:
+            v = get(b1) if b2 is None else get(b1) - get(b2)
+            ok &= (v > lo) & (v < hi)
+
+        return np.flatnonzero(ok) if um is None else um[ok]
+
+    # pre-select model grid; first only using reddening-independent quantities
     um = np.arange(0,len(model['teff']),1)
 
     if (input.teff > -99.0):
@@ -422,437 +494,165 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         # if no reddening map is provided, add Av as a new variable
         # and fit for it
         if (isinstance(dustmodel,pd.DataFrame) == False):
-            avs = np.arange(-0.3,1.0,0.01)
+            print('fitting Av: {} values from {:.3f} to {:.3f} (step {:.4f})'.format(
+                len(avs), avs[0], avs[-1], avs[1]-avs[0]))
 
             # user-specified reddening
             #if (useav > -99.0):
             #    avs = np.zeros(1) + useav
-            mod = reddening(model, um, avs, extfactors)
+            mod = reddening(model, um, avs, extfactors, need_bands, phot_select, phot_cuts)
 
         # otherwise, just redden each model according to the provided map
         else:
             mod = reddening_map(
-                model, model_mabs, redmap, dustmodel, um, input, extfactors, band
+                model, model_mabs, redmap, dustmodel, um, input, extfactors, band,
+                need_bands
             )
 
         # photometry to use for distance
         mod_mabs = mod[band]
 
-        um = np.arange(0,len(mod['teff']),1)
+        um = np.arange(0,nrows(mod),1)
 
         mod['dis'] = 10**((redmap - mod_mabs + 5.0)/5.0)
-        print('number of models incl reddening:',len(um))
+        print('number of models incl reddening (after phot constraints if Av is fitted):',len(um))
     else:
         mod = model
 
     # next, another model down-select based on reddening-dependent quantities
     # only do this if no spec constraints are available
-    if (mabs > -99.0):
-        ut = np.where(
-            (mod_mabs > mabs - sig*mabse)
-            & (mod_mabs < mabs + sig*mabse)
-        )
-        ut = ut[0]
-        um = np.intersect1d(um, ut)
-
-    if (input.teff == -99.0):
-        if ((input.bmag > -99.0) & (input.vmag > -99.0)):
-            ut=np.where(
-                (mod['bmag'] - mod['vmag'] > bvcol - sig*bvcole)
-                & (mod['bmag'] - mod['vmag'] < bvcol + sig*bvcole))
-            ut = ut[0]
-            um = np.intersect1d(um,ut)
-
-        if ((input.btmag > -99.0) & (input.vtmag > -99.0)):
-            ut=np.where(
-                (mod['btmag'] - mod['vtmag'] > bvtcol - sig*bvtcole)
-                & (mod['btmag'] - mod['vtmag'] < bvtcol + sig*bvtcole))
-            ut = ut[0]
-            um = np.intersect1d(um,ut)
-
-        if ((input.gmag > -99.0) & (input.rmag > -99.0)):
-            ut = np.where(
-                (mod['gmag'] - mod['rmag'] > grcol-sig*grcole)
-                & (mod['gmag'] - mod['rmag'] < grcol+sig*grcole))
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.rmag > -99.0) & (input.imag > -99.0)):
-            ut = np.where(
-                (mod['rmag'] - mod['imag'] > ricol - sig*ricole)
-                & (mod['rmag'] - mod['imag'] < ricol + sig*ricole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um,ut)
-
-        if ((input.imag > -99.0) & (input.zmag > -99.0)):
-            ut = np.where(
-                (mod['imag'] - mod['zmag'] > izcol - sig*izcole)
-                & (mod['imag'] - mod['zmag'] < izcol + sig*izcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.gmag > -99.0) & (input.imag > -99.0)):
-            ut = np.where(
-                (mod['gmag'] - mod['imag'] > gicol-sig*gicole)
-                & (mod['gmag'] - mod['imag'] < gicol+sig*gicole))
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.rmag > -99.0) & (input.zmag > -99.0)):
-            ut = np.where(
-                (mod['rmag'] - mod['zmag'] > rzcol-sig*rzcole)
-                & (mod['rmag'] - mod['zmag'] < rzcol+sig*rzcole))
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.gmag > -99.0) & (input.zmag > -99.0)):
-            ut = np.where(
-                (mod['gmag'] - mod['zmag'] > gzcol-sig*gzcole)
-                & (mod['gmag'] - mod['zmag'] < gzcol+sig*gzcole))
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.jmag > -99.0) & (input.hmag > -99.0)):
-            ut = np.where(
-                (mod['jmag'] - mod['hmag'] > jhcol - sig*jhcole)
-                & (mod['jmag'] - mod['hmag'] < jhcol + sig*jhcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.hmag > -99.0) & (input.kmag > -99.0)):
-            ut = np.where(
-                (mod['hmag'] - mod['kmag'] > hkcol - sig*hkcole)
-                & (mod['hmag'] - mod['kmag'] < hkcol + sig*hkcole))
-            ut = ut[0]
-            um = np.intersect1d(um,ut)
-
-        if ((input.jmag > -99.0) & (input.kmag > -99.0)):
-            ut = np.where(
-                (mod['jmag'] - mod['kmag'] > jkcol - sig*jkcole)
-                & (mod['jmag'] - mod['kmag'] < jkcol + sig*jkcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.bpmag > -99.0) & (input.gamag > -99.0)):
-            ut = np.where(
-                (mod['bpmag'] - mod['gamag'] > bpgacol - sig*bpgacole)
-                & (mod['bpmag'] - mod['gamag'] < bpgacol + sig*bpgacole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.gamag > -99.0) & (input.rpmag > -99.0)):
-            ut = np.where(
-                (mod['gamag'] - mod['rpmag'] > garpcol - sig*garpcole)
-                & (mod['gamag'] - mod['rpmag'] < garpcol + sig*garpcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.bpmag > -99.0) & (input.rpmag > -99.0)):
-            ut = np.where(
-                (mod['bpmag'] - mod['rpmag'] > bprpcol - sig*bprpcole)
-                & (mod['bpmag'] - mod['rpmag'] < bprpcol + sig*bprpcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.vmag > -99.0) & (input.jmag > -99.0)):
-            ut = np.where(
-                (mod['vmag'] - mod['jmag'] > vjcol - sig*vjcole)
-                & (mod['vmag'] - mod['jmag'] < vjcol + sig*vjcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.vtmag > -99.0) & (input.jmag > -99.0)):
-            ut = np.where(
-                (mod['vtmag'] - mod['jmag'] > vtjcol - sig*vtjcole)
-                & (mod['vtmag'] - mod['jmag'] < vtjcol + sig*vtjcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.gmag > -99.0) & (input.jmag > -99.0)):
-            ut = np.where(
-                (mod['gmag'] - mod['jmag'] > gjcol - sig*gjcole)
-                & (mod['gmag'] - mod['jmag'] < gjcol + sig*gjcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.rmag > -99.0) & (input.jmag > -99.0)):
-            ut = np.where(
-                (mod['rmag'] - mod['jmag'] > rjcol - sig*rjcole)
-                & (mod['rmag'] - mod['jmag'] < rjcol + sig*rjcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.vmag > -99.0) & (input.kmag > -99.0)):
-            ut = np.where(
-                (mod['vmag'] - mod['kmag'] > vkcol - sig*vkcole)
-                & (mod['vmag'] - mod['kmag'] < vkcol + sig*vkcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.vtmag > -99.0) & (input.kmag > -99.0)):
-            ut = np.where(
-                (mod['vtmag'] - mod['kmag'] > vtkcol - sig*vtkcole)
-                & (mod['vtmag'] - mod['kmag'] < vtkcol + sig*vtkcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.gmag > -99.0) & (input.kmag > -99.0)):
-            ut = np.where(
-                (mod['gmag'] - mod['kmag'] > gkcol - sig*gkcole)
-                & (mod['gmag'] - mod['kmag'] < gkcol + sig*gkcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.rmag > -99.0) & (input.kmag > -99.0)):
-            ut = np.where(
-                (mod['rmag'] - mod['kmag'] > rkcol - sig*rkcole)
-                & (mod['rmag'] - mod['kmag'] < rkcol + sig*rkcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.gamag > -99.0) & (input.jmag > -99.0)):
-            ut = np.where(
-                (mod['gamag'] - mod['jmag'] > gajcol - sig*gajcole)
-                & (mod['gamag'] - mod['jmag'] < gajcol + sig*gajcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
-
-        if ((input.gamag > -99.0) & (input.kmag > -99.0)):
-            ut = np.where(
-                (mod['gamag'] - mod['kmag'] > gakcol - sig*gakcole)
-                & (mod['gamag'] - mod['kmag'] < gakcol + sig*gakcole)
-            )
-            ut = ut[0]
-            um = np.intersect1d(um, ut)
+    # (um=None when um covers all models in mod, which avoids copying full-grid arrays).
+    # Models reddened by reddening() already passed these cuts for their Av.
+    if not isinstance(mod, ReddenedModels):
+        um = phot_select(mod, None if len(um) == nrows(mod) else um)
 
     print('number of models after phot constraints:',len(um))
     print('----')
 
     # bail if there are not enough good models
     if (len(um) < 10):
+        if fit_av and (redmap > -99.0):
+            print('WARNING: fewer than 10 models match the photometry for Av between {:.3f} and {:.3f}; '
+                  'if the star may be more reddened, consider a larger avmax'.format(avs[0], avs[-1]))
         return result
 
     def gaussian(x, mu, sig):
         return np.exp(-(x-mu)**2./(2.*sig**2.))
 
+    # quantity key for the selected models um. If um covers all models, mod[key] is used directly,
+    # which saves a copy (the result may then be an array of the model grid: never modify it).
+    full = (len(um) == nrows(mod))
+    def sel(key):
+        return mod[key] if full else mod[key][um]
 
-    # likelihoods
-    if ((input.gmag > -99.0) & (input.rmag > -99.0)):
-        lh_gr = gaussian(grcol, mod['gmag'][um]-mod['rmag'][um], grcole)
+    def mul(acc, x):
+        """acc*x, computed in place; acc=None stands for an array of ones. Factors that are 1 for
+        all models are skipped (multiplying by 1 is exact), so the products are the same as when
+        multiplying all factors in the same order, but use less memory. acc must be a new array."""
+        if acc is None:
+            return x
+        acc *= x
+        return acc
 
-    else:
-        lh_gr = np.ones(len(um))
-
-    if ((input.rmag > -99.0) & (input.imag > -99.0)):
-        lh_ri = gaussian(ricol, mod['rmag'][um]-mod['imag'][um], ricole)
-
-    else:
-        lh_ri = np.ones(len(um))
-
-    if ((input.imag > -99.0) & (input.zmag > -99.0)):
-        lh_iz = gaussian(izcol, mod['imag'][um]-mod['zmag'][um], izcole)
-    else:
-        lh_iz = np.ones(len(um))
-
-    if ((input.gmag > -99.0) & (input.imag > -99.0)):
-        lh_gi = gaussian(gicol, mod['gmag'][um]-mod['imag'][um], gicole)
-
-    else:
-        lh_gi = np.ones(len(um))
-
-    if ((input.rmag > -99.0) & (input.zmag > -99.0)):
-        lh_rz = gaussian(rzcol, mod['rmag'][um]-mod['zmag'][um], rzcole)
-
-    else:
-        lh_rz = np.ones(len(um))
-
-    if ((input.gmag > -99.0) & (input.zmag > -99.0)):
-        lh_gz = gaussian(gzcol, mod['gmag'][um]-mod['zmag'][um], gzcole)
-
-    else:
-        lh_gz = np.ones(len(um))
-
-    if ((input.jmag > -99.0) & (input.hmag > -99.0)):
-        lh_jh = gaussian(jhcol, mod['jmag'][um]-mod['hmag'][um], jhcole)
-    else:
-        lh_jh = np.ones(len(um))
-
-    if ((input.hmag > -99.0) & (input.kmag > -99.0)):
-        lh_hk = gaussian(hkcol, mod['hmag'][um]-mod['kmag'][um], hkcole)
-    else:
-        lh_hk = np.ones(len(um))
-
-    if ((input.jmag > -99.0) & (input.kmag > -99.0)):
-        lh_jk = gaussian(jkcol, mod['jmag'][um]-mod['kmag'][um], jkcole)
-    else:
-        lh_jk = np.ones(len(um))
-
-    if ((input.bpmag > -99.0) & (input.gamag > -99.0)):
-        lh_bpga = gaussian(bpgacol, mod['bpmag'][um]-mod['gamag'][um], bpgacole)
-    else:
-        lh_bpga = np.ones(len(um))
-
-    if ((input.gamag > -99.0) & (input.rpmag > -99.0)):
-        lh_garp = gaussian(garpcol, mod['gamag'][um]-mod['rpmag'][um], garpcole)
-    else:
-        lh_garp = np.ones(len(um))
-
-    if ((input.bpmag > -99.0) & (input.rpmag > -99.0)):
-        lh_bprp = gaussian(bprpcol, mod['bpmag'][um]-mod['rpmag'][um], bprpcole)
-    else:
-        lh_bprp = np.ones(len(um))
-
-    if ((input.bmag > -99.0) & (input.vmag > -99.0)):
-        lh_bv = gaussian(bvcol, mod['bmag'][um]-mod['vmag'][um], bvcole)
-
-    else:
-        lh_bv = np.ones(len(um))
-
-    if ((input.btmag > -99.0) & (input.vtmag > -99.0)):
-        lh_bvt = gaussian(bvtcol, mod['btmag'][um]-mod['vtmag'][um], bvtcole)
-
-    else:
-        lh_bvt = np.ones(len(um))
-
-    if ((input.vmag > -99.0) & (input.jmag > -99.0)):
-        lh_vj = gaussian(vjcol, mod['vmag'][um]-mod['jmag'][um], vjcole)
-    else:
-        lh_vj = np.ones(len(um))
-
-    if ((input.vtmag > -99.0) & (input.jmag > -99.0)):
-        lh_vtj = gaussian(vtjcol, mod['vtmag'][um]-mod['jmag'][um], vtjcole)
-    else:
-        lh_vtj = np.ones(len(um))
-
-    if ((input.gmag > -99.0) & (input.jmag > -99.0)):
-        lh_gj = gaussian(gjcol, mod['gmag'][um]-mod['jmag'][um], gjcole)
-    else:
-        lh_gj = np.ones(len(um))
-
-    if ((input.rmag > -99.0) & (input.jmag > -99.0)):
-        lh_rj = gaussian(rjcol, mod['rmag'][um]-mod['jmag'][um], rjcole)
-    else:
-        lh_rj = np.ones(len(um))
-
-    if ((input.vmag > -99.0) & (input.kmag > -99.0)):
-        lh_vk = gaussian(vkcol, mod['vmag'][um]-mod['kmag'][um], vkcole)
-    else:
-        lh_vk = np.ones(len(um))
-
-    if ((input.vtmag > -99.0) & (input.kmag > -99.0)):
-        lh_vtk = gaussian(vtkcol, mod['vtmag'][um]-mod['kmag'][um], vtkcole)
-    else:
-        lh_vtk = np.ones(len(um))
-
-    if ((input.gmag > -99.0) & (input.kmag > -99.0)):
-        lh_gk = gaussian(gkcol, mod['gmag'][um]-mod['kmag'][um], gkcole)
-    else:
-        lh_gk = np.ones(len(um))
-
-    if ((input.rmag > -99.0) & (input.kmag > -99.0)):
-        lh_rk = gaussian(rkcol, mod['rmag'][um]-mod['kmag'][um], rkcole)
-    else:
-        lh_rk = np.ones(len(um))
-
-    if ((input.gamag > -99.0) & (input.jmag > -99.0)):
-        lh_gaj = gaussian(gajcol, mod['gamag'][um]-mod['jmag'][um], gajcole)
-    else:
-        lh_gaj = np.ones(len(um))
-
-    if ((input.gamag > -99.0) & (input.kmag > -99.0)):
-        lh_gak = gaussian(gakcol, mod['gamag'][um]-mod['kmag'][um], gakcole)
-    else:
-        lh_gak = np.ones(len(um))
+    # likelihoods (each factor is a new array)
+    tlh = None
+    for (b1, b2), (col, cole, available) in colors.items():
+        if available:
+            tlh = mul(tlh, gaussian(col, sel(b1)-sel(b2), cole))
 
     if (input.teff > -99):
-        lh_teff = gaussian(input.teff, mod['teff'][um], input.teffe)
-    else:
-        lh_teff = np.ones(len(um))
-
-    if (input.lum > -99):
-        lh_lum = gaussian(input.lum, mod['lum'][um], input.lume)
-    else:
-        lh_lum = np.ones(len(um))
+        tlh = mul(tlh, gaussian(input.teff, sel('teff'), input.teffe))
 
     if (input.logg > -99.0):
-        lh_logg = gaussian(input.logg, mod['logg'][um], input.logge)
-    else:
-        lh_logg = np.ones(len(um))
+        tlh = mul(tlh, gaussian(input.logg, sel('logg'), input.logge))
 
     if (input.feh > -99.0):
-        lh_feh = gaussian(input.feh, mod['feh'][um], input.fehe)
-
-    else:
-        lh_feh = np.ones(len(um))
+        tlh = mul(tlh, gaussian(input.feh, sel('feh'), input.fehe))
 
     if (input.plx > -99.0):
         # Compute most likely value of absolute magnitude:
-        mabsIndex = np.argmax(np.exp( (-1./(2.*input.plxe**2))*(input.plx-1./mod['dis'][um])**2))
+        mabsIndex = np.argmax(np.exp( (-1./(2.*input.plxe**2))*(input.plx-1./sel('dis'))**2))
 
         # Only use downselected models based on input parameters:
-        downSelMagArr = mod_mabs[um]
+        downSelMagArr = mod_mabs if full else mod_mabs[um]
 
         # Compute the likelihood of the maximum magnitude given computed errors:
-        lh_mabs = gaussian(downSelMagArr[mabsIndex],mod_mabs[um],mabse)
-    else:
-        lh_mabs = np.ones(len(um))
+        tlh = mul(tlh, gaussian(downSelMagArr[mabsIndex],downSelMagArr,mabse))
 
     if (input.dnu > 0.):
-        mod_dnu = dnusun*mod['fdnu']*np.sqrt(10**mod['rho'])
-        lh_dnu = np.exp( -(input.dnu-mod_dnu[um])**2.0 / (2.0*input.dnue**2.0))
-    else:
-        lh_dnu = np.ones(len(um))
+        mod_dnu = dnusun*sel('fdnu')*np.sqrt(10**sel('rho'))
+        tlh = mul(tlh, np.exp( -(input.dnu-mod_dnu)**2.0 / (2.0*input.dnue**2.0)))
+        del mod_dnu
 
     if (input.numax > 0.):
         mod_numax = (numaxsun
-                     * (10**mod['logg']/gsun)
-                     * (mod['teff']/teffsun)**(-0.5))
+                     * (10**sel('logg')/gsun)
+                     * (sel('teff')/teffsun)**(-0.5))
 
-        lh_numax = gaussian(input.numax,mod_numax[um],input.numaxe)
-    else:
-        lh_numax = np.ones(len(um))
+        tlh = mul(tlh, gaussian(input.numax,mod_numax,input.numaxe))
+        del mod_numax
 
-    tlh = (lh_gr*lh_ri*lh_iz*lh_gi*lh_rz*lh_gz*lh_jh*lh_hk*lh_jk*lh_bv*lh_bvt*lh_bpga*lh_garp*lh_bprp*
-        lh_vj*lh_vtj*lh_gj*lh_rj*lh_vk*lh_vtk*lh_gk*lh_rk*lh_gaj*lh_gak*
-        lh_teff*lh_logg*lh_feh*lh_mabs*lh_dnu*lh_numax*lh_lum)
+    if (input.lum > -99):
+        tlh = mul(tlh, gaussian(input.lum, sel('lum'), input.lume))
 
+    # posterior = metallicity prior * distance prior * isochrone prior (weights) * likelihood
+    # * [alpha/Fe] prior
+    prob = None
 
     # metallicity prior (only if no FeH input is given)
-    if (input.feh > -99.0):
-        fprior = np.ones(len(um))
-    else:
-        fprior = fehprior(mod['feh'][um])
+    if not (input.feh > -99.0):
+        prob = mul(prob, fehprior(sel('feh')))
 
     # distance prior
     if (input.plx > -99.0):
         lscale = 1350.
-        dprior = ((mod['dis'][um]**2/(2.0*lscale**3.))
-                  *np.exp(-mod['dis'][um]/lscale))
-    else:
-        dprior = np.ones(len(um))
+        dis = sel('dis')
+        prob = mul(prob, (dis**2/(2.0*lscale**3.))*np.exp(-dis/lscale))
+        del dis
 
-    # isochrone prior (weights)
-    tprior = mod['dage'][um]*mod['dmass'][um]*mod['dfeh'][um]
+    # isochrone prior (weights); a new array, since sel may return arrays of the model grid
+    tprior = sel('dage')*sel('dmass')
+    tprior *= sel('dfeh')
+    if has_alpha:
+        tprior *= sel('dalpha')
+    prob = mul(prob, tprior)
+    del tprior
 
-    # posterior
-    prob = fprior*dprior*tprior*tlh
-    prob = prob/np.sum(prob)
+    if tlh is not None:
+        prob = mul(prob, tlh)
+        del tlh
+
+    # [alpha/Fe] prior: Gaussian, from the input if given, otherwise ALPHA_PRIOR
+    if has_alpha:
+        if (input.alpha > -99.0):
+            alpha_mu, alpha_sig = input.alpha, input.alphae
+        else:
+            alpha_mu, alpha_sig = ALPHA_PRIOR
+        print('[alpha/Fe] prior: {} +/- {}'.format(alpha_mu, alpha_sig))
+        prob = mul(prob, gaussian(alpha_mu, sel('alpha'), alpha_sig))
+
+    prob /= np.sum(prob)
+
+    # warn if the Av posterior has not dropped off by the largest Av of the grid
+    # (mod.iav: index of the Av of each model in avs)
+    if fit_av and (redmap > -99.0):
+        pav = np.bincount(mod.iav if full else mod.iav[um], weights=prob, minlength=len(avs))
+        if (pav[-1] > AV_EDGE_WARN*np.max(pav)):
+            print('WARNING: the Av posterior at the largest Av ({:.3f}) is {:.0%} of its peak; '
+                  'the star may be more reddened, consider a larger avmax'.format(
+                      avs[-1], pav[-1]/np.max(pav)))
+
+    # [alpha/Fe] posterior: the grid has few discrete [alpha/Fe] values, so summarise it by the
+    # probability-weighted mean and standard deviation rather than with getpdf
+    if has_alpha:
+        alpha_mod = sel('alpha')
+        alpha_vals = np.unique(alpha_mod)
+        alpha_prob = np.array([prob[alpha_mod == a].sum() for a in alpha_vals])
+        result.alpha = np.sum(alpha_prob*alpha_vals)
+        result.alphaep = np.sqrt(np.sum(alpha_prob*(alpha_vals-result.alpha)**2))
+        result.alphaem = result.alphaep
+        print('[alpha/Fe] posterior:', ', '.join(
+            '{:+.1f}: {:.3f}'.format(a, p) for a, p in zip(alpha_vals, alpha_prob)))
     if (isinstance(dustmodel,pd.DataFrame) == False):
         names = ['teff', 'logg', 'feh', 'rad', 'mass', 'rho', 'lum', 'age']
         steps = [0.001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
@@ -885,7 +685,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         #fixes=[0,1,1,0,0,1,1,0,1]
         #if (input.plx == -99.0):
 
-        avstep=((np.max(mod['avs'][um])-np.min(mod['avs'][um]))/10.)
+        avstep=((np.max(sel('avs'))-np.min(sel('avs')))/10.)
         #pdb.set_trace()
 
         names = [
@@ -895,6 +695,9 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         steps=[0.001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, avstep, 0.01]
         fixes=[0, 1, 1, 0, 0, 1, 1, 0, 1, 0]
 
+    # [alpha/Fe] gets its own panel; its discrete posterior is computed above, not with getpdf
+    if has_alpha:
+        names = names + ['alpha']
 
     # Provision figure
     if plot:
@@ -905,19 +708,26 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
     npar = len(names)
 
     for j in range(0,npar):
-        if fnmatch.fnmatch(names[j],'*lum*'):
-            lum=np.log10((mod['rad'][um]**2. * (mod['teff'][um]/5772.)**4.))
+        if (names[j] == 'alpha'):
+            x, y = alpha_vals, alpha_prob
+            res, err1, err2 = result.alpha, result.alphaep, result.alphaem
+        elif fnmatch.fnmatch(names[j],'*lum*'):
+            lum=np.log10((sel('rad')**2. * (sel('teff')/5772.)**4.))
             x, y, res, err1, err2 = getpdf(
                 lum, prob, name=names[j], step=steps[j], fixed=fixes[j],
                 dustmodel=dustmodel)
+            del lum
         else:
-            if (len(np.unique(mod[names[j]][um])) > 1):
+            xj = sel(names[j])
+            # more than one distinct value (min < max: same as len(np.unique) > 1 without NaNs,
+            # but no sort)
+            if (np.min(xj) < np.max(xj)):
                 x, y, res, err1, err2 = getpdf(
-                    mod[names[j]][um], prob, name=names[j], step=steps[j],
+                    xj, prob, name=names[j], step=steps[j],
                     fixed=fixes[j],dustmodel=dustmodel
                 )
-            elif ((len(np.unique(mod[names[j]][um])) == 1) and (names[j] == 'avs')):
-                res = mod[names[j]][um[0]]
+            elif (names[j] == 'avs'):
+                res = xj[0]
                 err1 = 0.0
                 err2 = 0.0
                 x = res
@@ -926,8 +736,21 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
                 res = 0.0
                 err1 = 0.0
                 err2 = 0.0
+            del xj
 
         print(names[j], res, err1, err2)
+
+        # warn if the Av grid is coarse compared with the width of the Av posterior
+        if fit_av and (names[j] == 'avs'):
+            dav = avs[1] - avs[0]
+            avwidth = 0.5*(err1 + err2)
+            if (dav > AV_STEP_WARN*avwidth):
+                print('WARNING: the Av step ({:.4f}) is {} the width of the Av posterior ({:.4f}; '
+                      'warning above {:.0%}); the posteriors may be biased, consider a larger '
+                      'avsteps (or a smaller avmax)'.format(
+                          dav, '{:.0%} of'.format(dav/avwidth) if (avwidth > 0) else 'larger than',
+                          avwidth, AV_STEP_WARN))
+
         setattr(result, names[j], res)
         setattr(result, names[j]+'ep', err1)
         setattr(result, names[j]+'em', err2)
@@ -937,6 +760,12 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         # Plot individual posteriors
         if plot:
             plotposterior(x, y, res, err1, err2, names, j, ix, iy)
+            if (names[j] == 'alpha'):
+                # mark the discrete grid values and overlay the [alpha/Fe] prior (right panel is current)
+                plt.plot(x, y, 'o', color='C0', markersize=3)
+                xt = np.arange(np.min(x)-0.05, np.max(x)+0.05, 0.005)
+                yt = gaussian(alpha_mu, xt, alpha_sig)
+                plt.plot(xt, yt*np.max(y)/np.max(yt), '--g')
             ix += 2
             iy += 2
 
@@ -954,8 +783,11 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         print('using dmag=',delta_k,'+/-',delta_k_err,' in ',band)
 
         # interpolate across constant age and metallicity
-        feh_un=np.unique(mod['feh_init'][um])
-        age_un=np.unique(mod['age'][um])
+        feh_um=sel('feh_init')
+        age_um=sel('age')
+        mag_um=sel(band)
+        feh_un=np.unique(feh_um)
+        age_un=np.unique(age_um)
 
         #adding in the contrast error without sampling is tricky, because that uncertainty
         # is not present in the primary posterior; instead, calculate the secondary
@@ -969,7 +801,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         # Now reduce model to only those that match metallicity, age, and mass (must be less than max primary mass) conditions:
         ufeh = np.in1d(model['feh_init'],feh_un) # Must match all potential primary initial metallicities
         uage = np.in1d(model['age'],age_un) # Must match all potential primary ages
-        umass = np.where(model['mass'] < np.max(mod['mass'][um]))[0] # Must be less than max primary mass
+        umass = np.where(model['mass'] < np.max(sel('mass')))[0] # Must be less than max primary mass
         ufa = np.where((ufeh == True) & (uage == True))[0] # Find intersection of age and feh
         ufam = np.intersect1d(umass,ufa) # Find intersection of mass and ufa
         modelMin = dict((k, model[k][ufam]) for k in model.keys()) # Define minimal model grid
@@ -983,15 +815,15 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
                     # reddening routine (which excludes secondary solutions). This may screw
                     # things up when trying to constrain reddening (i.e. dust="none")
                     ux=np.where((modelMin['feh_init'] == feh_un[r]) & (modelMin['age'] == age_un[k]))[0]
-                    ux2=np.where((mod['feh_init'][um] == feh_un[r]) & (mod['age'][um] == age_un[k]))[0]
+                    ux2=np.where((feh_um == feh_un[r]) & (age_um == age_un[k]))[0]
                     sr=np.argsort(modelMin[band][ux])
                     if ((len(ux) == 0) | (len(ux2) == 0)):
                         continue
-                    mod_sec[0,s,ux2]=np.interp(mod[band][um[ux2]]+mds[s],modelMin[band][ux[sr]],modelMin['teff'][ux[sr]])
-                    mod_sec[1,s,ux2]=np.interp(mod[band][um[ux2]]+mds[s],modelMin[band][ux[sr]],modelMin['logg'][ux[sr]])
-                    mod_sec[2,s,ux2]=np.interp(mod[band][um[ux2]]+mds[s],modelMin[band][ux[sr]],modelMin['rad'][ux[sr]])
-                    mod_sec[3,s,ux2]=np.interp(mod[band][um[ux2]]+mds[s],modelMin[band][ux[sr]],modelMin['mass'][ux[sr]])
-                    mod_sec[4,s,ux2]=np.interp(mod[band][um[ux2]]+mds[s],modelMin[band][ux[sr]],modelMin['rho'][ux[sr]])
+                    mod_sec[0,s,ux2]=np.interp(mag_um[ux2]+mds[s],modelMin[band][ux[sr]],modelMin['teff'][ux[sr]])
+                    mod_sec[1,s,ux2]=np.interp(mag_um[ux2]+mds[s],modelMin[band][ux[sr]],modelMin['logg'][ux[sr]])
+                    mod_sec[2,s,ux2]=np.interp(mag_um[ux2]+mds[s],modelMin[band][ux[sr]],modelMin['rad'][ux[sr]])
+                    mod_sec[3,s,ux2]=np.interp(mag_um[ux2]+mds[s],modelMin[band][ux[sr]],modelMin['mass'][ux[sr]])
+                    mod_sec[4,s,ux2]=np.interp(mag_um[ux2]+mds[s],modelMin[band][ux[sr]],modelMin['rho'][ux[sr]])
 
         # now get PDFs across all delta mags, add errors in quadrature
         names = ['teff', 'logg', 'rad', 'mass', 'rho']
@@ -1025,60 +857,161 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
 
     # Plot HR diagrams
     if plot:
-        plothrd(model,mod,um,input,mabs,mabse,ix,iy)
+        plothrd(model, sel, prob, input, mabs, mabse, band, extfactors)
 
     return result
 
+# non-photometric model quantities carried along by the reddening routines
+REDDENING_KEYS = [
+    'dage', 'dmass', 'dfeh', 'teff', 'logg', 'feh', 'rad', 'mass', 'rho', 'age',
+    'dis', 'avs', 'fdnu', 'feh_init', 'lum'
+]
+# of these, the quantities copied unchanged from the model grid (dis and avs are computed)
+COPIED_KEYS = [k for k in REDDENING_KEYS if k not in ('dis', 'avs')]
+
+# optional model quantities (e.g. grids with an [alpha/Fe] dimension), carried along if present
+OPTIONAL_KEYS = ['alpha', 'dalpha']
+
+def model_optional(model):
+    """Optional quantities (OPTIONAL_KEYS) present in the model grid."""
+    return [k for k in OPTIONAL_KEYS if k in model]
+
+def model_bands(model):
+    """Magnitudes listed in bands.BANDS that are present in the model grid."""
+    return [b for b in BANDS if b in model]
+
+def nrows(mod):
+    """Number of models in mod (dict of arrays, structured array, or ReddenedModels)."""
+    return len(mod['teff']) if isinstance(mod, dict) else len(mod)
+
+class ReddenedModels():
+    """Models reddened by a grid of Av values (extinction fit without a dust map), stored as
+    indices to save memory: row r is model idx[r] of the model grid, reddened by avs[iav[r]].
+    mod[key] returns a new array with one value per row, computed from the model grid:
+    copied quantities (keys), reddened magnitudes (bands in shifts), and Av ('avs').
+    Arrays assigned with mod[key] = value (one value per row, e.g. dis) are stored."""
+
+    def __init__(self, model, idx, iav, avs, shifts, keys):
+        self.model = model
+        self.idx = idx
+        self.iav = iav
+        self.avs = avs
+        self.shifts = shifts  # {band: magnitude shift for each Av in avs}
+        self.keys = list(keys)
+        self.stored = {}
+
+    def __len__(self):
+        return len(self.idx)
+
+    def __contains__(self, key):
+        return (key in self.stored) or (key in self.shifts) or (key in self.keys) or (key == 'avs')
+
+    def __getitem__(self, key):
+        if key in self.stored:
+            return self.stored[key]
+        if key == 'avs':
+            return self.avs[self.iav]
+        if key in self.shifts:
+            return self.model[key][self.idx] + self.shifts[key][self.iav]
+        if key in self.keys:
+            return self.model[key][self.idx]
+        raise KeyError(key)
+
+    def __setitem__(self, key, value):
+        if len(value) != len(self.idx):
+            raise ValueError(f'{key}: {len(value)} values for {len(self.idx)} models')
+        self.stored[key] = value
+
+# |A_band1 - A_band2|/A_V below which a cut is treated as independent of Av in av_index_ranges
+AV_COEFF_TINY = 1e-9
+
+def av_index_ranges(mags, cuts, avs, kfac):
+    """For each model, the range of Av indices (into the equally spaced avs) for which the model
+    may pass the cuts (see phot_cuts in classify). Each cut is linear in Av (the reddened
+    magnitude or colour is the unreddened one plus Av times kfac, the extinction coefficient
+    relative to A_V), so the Av that pass form an interval, computed here directly instead of
+    testing every Av. The ranges are widened by one Av step on each side, so they include every
+    Av that passes when the cuts are evaluated exactly (rounding errors are much smaller than a
+    step). Returns the indices of the models with a non-empty range, and the first and last Av
+    index of each range."""
+    n = len(next(iter(mags.values())))
+    a_lo = np.full(n, -np.inf)
+    a_hi = np.full(n, np.inf)
+    for b1, b2, lo, hi in cuts:
+        v0 = mags[b1] if b2 is None else mags[b1] - mags[b2]
+        kd = kfac[b1] - (0.0 if b2 is None else kfac[b2])
+        if abs(kd) > AV_COEFF_TINY:
+            r1, r2 = (lo - v0)/kd, (hi - v0)/kd
+            if kd < 0:
+                r1, r2 = r2, r1
+            np.maximum(a_lo, r1, out=a_lo)
+            np.minimum(a_hi, r2, out=a_hi)
+        else:
+            # (practically) independent of Av: all Av or none, with a margin for rounding
+            eps = 1e-9*(abs(lo) + abs(hi) + 1.0)
+            a_lo[~((v0 > lo - eps) & (v0 < hi + eps))] = np.inf
+        del v0
+    nav = len(avs)
+    dav = (avs[-1] - avs[0])/(nav - 1)
+    ilo = np.clip(np.ceil((a_lo - avs[0])/dav) - 1, 0, nav)
+    ihi = np.clip(np.floor((a_hi - avs[0])/dav) + 1, -1, nav - 1)
+    del a_lo, a_hi
+    ok = (ilo <= ihi)
+    return np.flatnonzero(ok), ilo[ok].astype(np.int16), ihi[ok].astype(np.int16)
+
 # add extinction as a model parameter
-def reddening(model,um,avs,extfactors):
+def reddening(model, um, avs, extfactors, bands, select, cuts):
+    """Redden the pre-selected models (indices um) by each Av in avs. The reddening-dependent cuts
+    (select, see phot_select in classify) are applied separately for each Av, and only the
+    (model, Av) pairs that pass are kept, as indices (see ReddenedModels). To save time, select is
+    evaluated at each Av only for the models whose Av range from av_index_ranges (computed from
+    cuts, the cuts that select applies) includes that Av; the other models cannot pass. The rows
+    are in the same order (Av, then model index) and the reddened magnitudes are the same as when
+    reddening all models first and cutting afterwards, so the results are the same. Only the
+    magnitudes in bands are reddened."""
 
-    model2=dict((k, model[k][um]) for k in model.keys())
-    nmodels=len(model2['teff'])*len(avs)
+    av = extfactors['av']
+    full = (len(um) == len(model['teff']))
 
-    keys = [
-        'dage', 'dmass', 'dfeh', 'teff', 'logg', 'feh', 'rad', 'mass',
-        'rho', 'age', 'gmag', 'rmag', 'imag', 'zmag', 'jmag', 'hmag',
-        'bmag', 'vmag', 'btmag','vtmag', 'bpmag', 'gamag', 'rpmag',
-	    'dis', 'kmag', 'avs', 'fdnu', 'feh_init'
-    ]
+    # magnitudes of the pre-selected models (no copy if all models are used), and the magnitude
+    # shift for each Av
+    mags = dict((cmag, model[cmag] if full else model[cmag][um]) for cmag in bands)
+    shifts = dict((cmag, avs*extfactors[ext_key(cmag)]/av) for cmag in bands)
 
-    dtype = [(key, float) for key in keys]
-    model3 = np.zeros(nmodels,dtype=dtype)
+    # models that may pass the cuts, and their range of Av indices
+    if (len(avs) > 1):
+        kfac = dict((cmag, extfactors[ext_key(cmag)]/av) for cmag in bands)
+        cand, ilo, ihi = av_index_ranges(mags, cuts, avs, kfac)
+    else:
+        cand = np.arange(len(um))
+        ilo, ihi = np.zeros(len(um), dtype=np.int16), np.zeros(len(um), dtype=np.int16)
 
-    start=0
-    end=len(um)
-
-    #print start,end
+    # model-grid indices of the models that pass the cuts at each Av
+    itype = np.int32 if (len(model['teff']) < 2**31) else np.int64
+    keep = []
     for i in range(0,len(avs)):
-        ix = np.arange(start,end,1)
-
         # NB: in reality, the model mags should also be Av-dependent;
         # hopefully a small effect!
-        for c in 'b v g r i z j h k bt vt bp ga rp'.split():
-            cmag = c + 'mag'
-            ac = 'a' + c
-            av = extfactors['av']
-            model3[cmag][ix] = model2[cmag] + avs[i]*extfactors[ac]/av
+        c = cand[(ilo <= i) & (ihi >= i)]
+        red = dict((cmag, mags[cmag][c] + shifts[cmag][i]) for cmag in bands)
+        sel = c[select(red)]
+        keep.append((sel if full else um[sel]).astype(itype))
+        del red, c
+    del mags, cand, ilo, ihi
 
-        keys = 'teff logg feh rad mass rho age feh_init dfeh dmass dage fdnu'.split()
-        for key in keys:
-            model3[key][ix]=model2[key]
+    print('number of models incl reddening (before phot constraints):',len(um)*len(avs))
 
-        model3['avs'][ix] = avs[i]
-        start = start + len(um)
-        end = end + len(um)
-        #print(i)
+    iav = np.repeat(np.arange(len(avs), dtype=np.int16), [len(k) for k in keep])
+    idx = np.concatenate(keep)
+    del keep
 
-    return model3
+    return ReddenedModels(model, idx, iav, avs, shifts, COPIED_KEYS + model_optional(model))
 
 # redden model given a reddening map
 def reddening_map(model, model_mabs, redmap, dustmodel, um, input, extfactors,
-                  band):
-
-    if (len(band) == 4):
-        bd = band[0:1]
-    else:
-        bd = band[0:2]
+                  band, bands):
+    """Redden the pre-selected models (indices um) with the reddening map. Only the magnitudes
+    in bands are reddened and carried along."""
 
     equ = ephem.Equatorial(
         input.ra*np.pi/180.0, input.dec*np.pi/180.0, epoch=ephem.J2000
@@ -1097,7 +1030,7 @@ def reddening_map(model, model_mabs, redmap, dustmodel, um, input, extfactors,
         )
         fp = np.concatenate(([0.0],np.array(dustmodel.iloc[0][2:])))
         ebvs = np.interp(x=dis, xp=xp, fp = fp)
-        ext_band = extfactors['a'+bd]*ebvs
+        ext_band = extfactors[ext_key(band)]*ebvs
         dis=10**((redmap-ext_band-model_mabs[um]+5)/5.)
 
 
@@ -1105,11 +1038,12 @@ def reddening_map(model, model_mabs, redmap, dustmodel, um, input, extfactors,
     # if no models have been pre-selected (i.e. input is
     # photometry+parallax only), redden all models
     if (len(um) == len(model['teff'])):
-        model3 = copy.deepcopy(model)
+        # new dict sharing the (unchanged) arrays of model; reddened magnitudes, dis and avs are new
+        # arrays, so model itself is not modified
+        model3 = dict((k, v) for k, v in model.items() if k not in model_bands(model))
 
-        for c in 'b v g r i z j h k bt vt bp ga rp'.split():
-            cmag = c + 'mag'
-            ac = 'a' + c
+        for cmag in bands:
+            ac = ext_key(cmag)
             av = extfactors['av']
             model3[cmag] = model[cmag] + extfactors[ac] * ebvs
 
@@ -1119,26 +1053,24 @@ def reddening_map(model, model_mabs, redmap, dustmodel, um, input, extfactors,
 
     # if models have been pre-selected, extract and only redden those
     else:
-        model2 = dict((k, model[k][um]) for k in model.keys())
+        optional = model_optional(model)
+        mags = bands
+        model2 = dict((k, model[k][um]) for k in
+                      COPIED_KEYS
+                      + optional + mags)
         nmodels = len(model2['teff'])
-        keys = [
-            'dage', 'dmass', 'dfeh', 'teff', 'logg', 'feh', 'rad', 'mass',
-            'rho', 'age', 'gmag', 'rmag', 'imag', 'zmag', 'jmag', 'hmag',
-            'bmag', 'vmag', 'btmag','vtmag', 'bpmag', 'gamag', 'rpmag',
-	        'dis', 'kmag', 'avs', 'fdnu', 'feh_init'
-        ]
+        keys = REDDENING_KEYS + optional + mags
 
         dtype = [(key, float) for key in keys]
         model3 = np.zeros(nmodels,dtype=dtype)
-        for c in 'b v g r i z j h k bt vt bp ga rp'.split():
-            cmag = c + 'mag'
-            ac = 'a' + c
+        for cmag in mags:
+            ac = ext_key(cmag)
             av = extfactors['av']
             model3[cmag] = model2[cmag] + extfactors[ac] * ebvs
 
         model3['dis']=dis
         model3['avs']=extfactors['av']*ebvs
-        keys = 'teff logg feh rad mass rho age feh_init dfeh dmass dage fdnu'.split()
+        keys = COPIED_KEYS + optional
         for key in keys:
             model3[key] = model2[key]
 

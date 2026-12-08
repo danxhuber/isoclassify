@@ -16,14 +16,46 @@ import pdb
 from isoclassify.direct import classify as classify_direct
 from isoclassify.grid import classify as classify_grid
 from isoclassify.extinction import *
+from isoclassify.bands import BANDS, ROMAN_BANDS
 from isoclassify import DATADIR
 
 CONSTRAINTS = [
     'teff','logg','feh','lum','gmag','rmag','imag','zmag','jmag','hmag','kmag',
-    'gamag','bpmag','rpmag','parallax', 'bmag','vmag', 'btmag','vtmag','numax','dnu','dmag'
-]
+    'gamag','bpmag','rpmag','parallax', 'bmag','vmag', 'btmag','vtmag','numax','dnu','dmag','alpha'
+] + ROMAN_BANDS
 
 COORDS = ['ra','dec']
+
+# model-grid quantities read for the grid method: {key in model dict: dataset in the .h5 file}
+GRID_COLUMNS = {
+    'age': 'age', 'mass': 'mass', 'feh_init': 'feh', 'feh': 'feh_act', 'teff': 'teff', 'logg': 'logg',
+    'rad': 'rad', 'rho': 'rho', 'dage': 'dage', 'dmass': 'dmass', 'dfeh': 'dfeh', 'eep': 'eep', 'fdnu': 'fdnu'
+}
+# read only if present in the grid (grids with an [alpha/Fe] dimension)
+GRID_OPTIONAL_COLUMNS = {'alpha': 'alpha', 'dalpha': 'dalpha'}
+
+def load_model_grid(fn, bands=None):
+    """Read a model grid (.h5) into the dictionary used by the grid method. Reads the quantities in
+    GRID_COLUMNS plus the magnitudes in bands (default: every magnitude listed in bands.BANDS) that
+    the grid contains. Datasets are read one at a time (no in-memory copy of the whole file)."""
+    if bands is None:
+        bands = list(BANDS)
+    with h5py.File(fn,'r') as modfile:
+        model = {key: modfile[col][:] for key, col in GRID_COLUMNS.items()}
+        for key, col in GRID_OPTIONAL_COLUMNS.items():
+            if col in modfile:
+                model[key] = modfile[col][:]
+        for band in bands:
+            if band in modfile:
+                model[band] = modfile[band][:]
+
+    model['rho'] = np.log10(model['rho'])
+    model['lum'] = model['rad']**2*(model['teff']/5772.)**4
+    # next line turns off Dnu scaling relation corrections
+    # model['fdnu'][:]=1.
+    model['avs'] = np.zeros(len(model['teff']))
+    model['dis'] = np.zeros(len(model['teff']))
+    return model
 
 def run(**kw):
     if kw['method']=='direct':
@@ -103,6 +135,22 @@ class Pipeline(object):
         self.dust = star.dust
         self.grid = star.grid
 
+        # bolometric-correction grid for the direct method (optional column; default: bcgrid.h5)
+        self.bcgrid = 'bcgrid'
+        if ('bcgrid' in star) and pd.notnull(star['bcgrid']):
+            self.bcgrid = star['bcgrid']
+
+        # maximum Av for the extinction fit of the grid method with dust=none (optional column;
+        # -99: use the default, classify_grid.AVMAX_DEFAULT)
+        self.avmax = -99
+        if ('avmax' in star) and pd.notnull(star['avmax']):
+            self.avmax = float(star['avmax'])
+
+        # number of Av values for that fit (optional column; -99: use classify_grid.AV_STEPS)
+        self.avsteps = -99
+        if ('avsteps' in star) and pd.notnull(star['avsteps']):
+            self.avsteps = float(star['avsteps'])
+
         const = {}
         for key in CONSTRAINTS:
             if key in star:
@@ -124,6 +172,8 @@ class Pipeline(object):
         self.const['ra'] = star['ra']
         self.const['dec'] = star['dec']
         self.const['band'] = star['band']
+        self.const['avmax'] = self.avmax
+        self.const['avsteps'] = self.avsteps
 
         self.pdffn = os.path.join(self.outdir,'output.pdf')
         self.csvfn = os.path.join(self.outdir,'output.csv')
@@ -164,6 +214,18 @@ class Pipeline(object):
         err = [self.const[key+'_err'] for key in keys]
         x.addbvt(val,err)
 
+    def addavmax(self,x):
+        x.addavmax(self.avmax)
+        x.addavsteps(self.avsteps)
+
+    def addalpha(self,x):
+        x.addalpha(self.const['alpha'], self.const['alpha_err'])
+
+    def addroman(self,x):
+        val = [self.const[key] for key in ROMAN_BANDS]
+        err = [self.const[key+'_err'] for key in ROMAN_BANDS]
+        x.addroman(val,err)
+
     def addseismo(self,x):
         keys = 'numax dnu'.split()
         val = [self.const[key] for key in keys]
@@ -199,7 +261,10 @@ class Pipeline(object):
         print("id_starname {}".format(self.id_starname))
         print("dust:", self.dust)
         print("grid:", self.grid)
+        print("bcgrid:", self.bcgrid)
         print("band:", self.const['band'])
+        print("avmax:", self.avmax)
+        print("avsteps:", self.avsteps)
         
         if pd.isnull(self.dust):
             self.dust=-99
@@ -279,7 +344,7 @@ class PipelineDirect(Pipeline):
     def run(self):
         self.print_constraints()
 
-        fn = os.path.join(DATADIR,'bcgrid.h5')
+        fn = os.path.join(DATADIR,self.bcgrid+'.h5')
         bcmodel = h5py.File(fn,'r', driver='core', backing_store=False)
 
         dustmodel,ext = query_dustmodel_coords(self.const['ra'],self.const['dec'],self.dust)
@@ -318,50 +383,25 @@ class PipelineGrid(Pipeline):
         'iso_rhosec':'rhosec',
         'iso_loggsec':'loggsec',
     }
+    def add_alpha_output(self, model):
+        # report the [alpha/Fe] posterior for grids with an [alpha/Fe] dimension
+        if 'alpha' in model:
+            self.outputcols = dict(self.outputcols, iso_alpha='alpha')
+
+    def needed_bands(self):
+        """Magnitudes the grid method needs for this star: bands with input photometry and the
+        distance band (the HRD plot uses only these)."""
+        bands = [b for b in BANDS if self.const[b] > -99]
+        if pd.notnull(self.const['band']):
+            bands.append(self.const['band'])
+        return [b for b in BANDS if b in bands]
+
     def run(self):
         self.print_constraints()
 
-#        model = ebf.read(os.path.join(DATADIR,'mesa.ebf'))
-        fn = os.path.join(DATADIR,self.grid+'.h5')
-        modfile = h5py.File(fn,'r', driver='core', backing_store=False)
-        model = {'age':np.array(modfile['age']),\
-        'mass':np.array(modfile['mass']),\
-        'feh_init':np.array(modfile['feh']),\
-        'feh':np.array(modfile['feh_act']),\
-        'teff':np.array(modfile['teff']),\
-        'logg':np.array(modfile['logg']),\
-        'rad':np.array(modfile['rad']),\
-        'lum':np.array(modfile['rad']),\
-        'rho':np.array(modfile['rho']),\
-        'dage':np.array(modfile['dage']),\
-        'dmass':np.array(modfile['dmass']),\
-        'dfeh':np.array(modfile['dfeh']),\
-        'eep':np.array(modfile['eep']),\
-        'bmag':np.array(modfile['bmag']),\
-        'vmag':np.array(modfile['vmag']),\
-        'btmag':np.array(modfile['btmag']),\
-        'vtmag':np.array(modfile['vtmag']),\
-        'gmag':np.array(modfile['gmag']),\
-        'rmag':np.array(modfile['rmag']),\
-        'imag':np.array(modfile['imag']),\
-        'zmag':np.array(modfile['zmag']),\
-        'jmag':np.array(modfile['jmag']),\
-        'hmag':np.array(modfile['hmag']),\
-        'kmag':np.array(modfile['kmag']),\
-        'bpmag':np.array(modfile['bpmag']),\
-        'gamag':np.array(modfile['gamag']),\
-        'rpmag':np.array(modfile['rpmag']),\
-        'fdnu':np.array(modfile['fdnu']),\
-        'avs':np.zeros(len(np.array(modfile['gamag']))),\
-        'dis':np.zeros(len(np.array(modfile['gamag'])))}
+        model = load_model_grid(os.path.join(DATADIR,self.grid+'.h5'), bands=self.needed_bands())
+        self.add_alpha_output(model)
 
-        model['rho'] = np.log10(model['rho'])
-        model['lum'] = model['rad']**2*(model['teff']/5772.)**4
-        # next line turns off Dnu scaling relation corrections
-        # model['fdnu'][:]=1.
-        model['avs']=np.zeros(len(model['teff']))
-        model['dis']=np.zeros(len(model['teff']))
-        
         dustmodel,ext = query_dustmodel_coords(self.const['ra'],self.const['dec'],self.dust)
 
         # Instantiate model
@@ -374,6 +414,9 @@ class PipelineGrid(Pipeline):
         self.addgaia(x)
         self.addbv(x)
         self.addbvt(x)
+        self.addroman(x)
+        self.addalpha(x)
+        self.addavmax(x)
         self.addseismo(x)
         self.addplx(x)
         self.adddmag(x)
@@ -385,6 +428,7 @@ class PipelineGrid(Pipeline):
     def runMulti(self,modelGridIn):
         self.print_constraints()
 
+        self.add_alpha_output(modelGridIn)
         dustmodelIn,extIn = query_dustmodel_coords(self.const['ra'],self.const['dec'],self.dust)
 
         # Instantiate model
@@ -397,6 +441,9 @@ class PipelineGrid(Pipeline):
         self.addgaia(x)
         self.addbv(x)
         self.addbvt(x)
+        self.addroman(x)
+        self.addalpha(x)
+        self.addavmax(x)
         self.addseismo(x)
         self.addplx(x)
         self.adddmag(x)
