@@ -56,13 +56,13 @@ Python codes to perform simple stellar classifications given a set of input obse
    ```bash
    https://drive.google.com/file/d/1gURKVsL5jPxWZ08ipzALXiUnX7lsjoGe/view?usp=sharing
    ```
-  MIST v2.5 models (7.5 GB; needed for the Roman filters and [alpha/Fe]):
+   MIST v2.5 models (7.5 GB; needed for the Roman filters and [alpha/Fe]):
    ```bash
-   to be added
+   https://drive.google.com/file/d/18n5ZObIN-d9yEXZQ17FgnmZzSKfKgaHB/view?usp=sharing
    ```
-  MIST v2.5 bolometric correction grid (230 MB; includes the Roman filters):
+   MIST v2.5 bolometric correction grid (230 MB; includes the Roman filters):
    ```bash
-   to be added
+   https://drive.google.com/file/d/11jClxC7oR3DjtgBEYgH8tJQ0E1S9Iu3Q/view?usp=sharing
    ```
 
    Any grid file in this directory can be selected by its name without ".h5", using the `grid` column (grid method) or the `bcgrid` column (direct method) of the input csv file.
