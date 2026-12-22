@@ -102,6 +102,7 @@ ARROW_AVS = (0.1, 0.2, 0.5, 1.0, 2.0, 5.0)   # A_V of the reddening vector, the 
 ARROW_MAX_FRAC = 0.3     # maximum length of the reddening vector (fraction of the panel)
 VIEW_ZOOM = 3.0          # panel range: VIEW_ZOOM x the posterior (and data) range, but at least
 VIEW_MIN_FRAC = 0.2      # VIEW_MIN_FRAC of the range of the model grid, for context
+VIEW_MIN_FRAC_NOPOST = 0.5  # the same, for plots without a posterior (show where the grid is)
 POST_COLORS = ('#969696', '#252525')
 OBS_COLOR = '#1a9850'
 
@@ -128,11 +129,11 @@ def padded(r, frac):
     w = max(r[1] - r[0], 1e-3 * max(1.0, abs(c)))
     return (c - w * (0.5 + frac), c + w * (0.5 + frac))
 
-def view_range(full, roi):
+def view_range(full, roi, min_frac=VIEW_MIN_FRAC):
     """Panel range around roi (posterior and data), VIEW_ZOOM times its width but at least
-    VIEW_MIN_FRAC of the grid range full, kept inside full where possible."""
+    min_frac of the grid range full, kept inside full where possible."""
     wf = full[1] - full[0]
-    w = min(max(VIEW_ZOOM * (roi[1] - roi[0]), VIEW_MIN_FRAC * wf), wf)
+    w = min(max(VIEW_ZOOM * (roi[1] - roi[0]), min_frac * wf), wf)
     c = 0.5 * (roi[0] + roi[1])
     lo, hi = c - 0.5 * w, c + 0.5 * w
     if lo < full[0]:
@@ -306,20 +307,34 @@ def grid_image(n, ngiant):
 
 def plot_panel(ax, p, model, giant, sel, prob):
     """Draw one HRD panel: model grid (giant: boolean array, True for giants), posterior contours,
-    observed values, reddening vector."""
+    observed values, reddening vector. prob=None: no posterior (too few models match the
+    constraints); the models given by sel (if not None) are then shown as points."""
     gx, gy = p['x'](model.__getitem__), p['y'](model.__getitem__)
-    px, py = p['x'](sel), p['y'](sel)
     ox, oxe, oy, oye = p['obs']
 
-    # posterior box (99.9% in each coordinate), and panel range: bulk of the grid, posterior, data
-    pxr = padded(weighted_range(px, prob, 0.0005, 0.9995), 0.15)
-    pyr = padded(weighted_range(py, prob, 0.0005, 0.9995), 0.15)
+    # posterior box (99.9% in each coordinate), or the box of the models shown as points
+    if prob is not None:
+        px, py = p['x'](sel), p['y'](sel)
+        pxr = padded(weighted_range(px, prob, 0.0005, 0.9995), 0.15)
+        pyr = padded(weighted_range(py, prob, 0.0005, 0.9995), 0.15)
+    elif sel is not None:
+        px, py = p['x'](sel), p['y'](sel)
+        pxr = padded((np.min(px), np.max(px)), 0.15)
+        pyr = padded((np.min(py), np.max(py)), 0.15)
+    else:
+        px = py = pxr = pyr = None
+
+    # panel range: bulk of the grid, posterior (or matching models), data; the whole bulk of the
+    # grid if there is neither
     ranges = []
     for g, pr, o, oe in ((gx, pxr, ox, oxe), (gy, pyr, oy, oye)):
-        roi = list(pr)
+        roi = None if pr is None else list(pr)
         if o is not None:
-            roi = [min(roi[0], o - 2 * oe), max(roi[1], o + 2 * oe)]
-        ranges.append(padded(view_range(np.percentile(g[::10], [0.5, 99.5]), roi), 0.03))
+            roi = [o - 2 * oe, o + 2 * oe] if roi is None else \
+                  [min(roi[0], o - 2 * oe), max(roi[1], o + 2 * oe)]
+        full = np.percentile(g[::10], [0.5, 99.5])
+        min_frac = VIEW_MIN_FRAC if prob is not None else VIEW_MIN_FRAC_NOPOST
+        ranges.append(padded(full if roi is None else view_range(full, roi, min_frac), 0.03))
     xr, yr = ranges
 
     # model grid: number of models and of giants per cell
@@ -329,20 +344,25 @@ def plot_panel(ax, p, model, giant, sel, prob):
     ax.imshow(grid_image(hg, hgiant), origin='lower', extent=[xr[0], xr[1], yr[0], yr[1]],
               aspect='auto', interpolation='nearest', zorder=0)
 
-    # posterior: smoothed weighted histogram, filled contours at the 95% and 68% levels
-    hp = hist2d(px, py, pxr, pyr, POST_BINS, POST_BINS, prob)
-    del px, py
-    hp = gaussian_filter(hp, POST_SMOOTH)
-    levels = credible_levels(hp, POST_FRACS) + [hp.max()]
-    xc = pxr[0] + (np.arange(POST_BINS) + 0.5) * (pxr[1] - pxr[0]) / POST_BINS
-    yc = pyr[0] + (np.arange(POST_BINS) + 0.5) * (pyr[1] - pyr[0]) / POST_BINS
-    if (levels[0] < levels[1] < levels[2]):
-        ax.contourf(xc, yc, hp.T, levels=levels, colors=POST_COLORS, zorder=2)
-        ax.contour(xc, yc, hp.T, levels=levels[:2], colors=POST_COLORS[1], linewidths=0.8, zorder=2)
-    else:
-        # posterior too concentrated for contours: mark the most probable cell
-        i, j = np.unravel_index(np.argmax(hp), hp.shape)
-        ax.plot(xc[i], yc[j], 's', color=POST_COLORS[1], ms=5, zorder=2)
+    if prob is not None:
+        # posterior: smoothed weighted histogram, filled contours at the 95% and 68% levels
+        hp = hist2d(px, py, pxr, pyr, POST_BINS, POST_BINS, prob)
+        del px, py
+        hp = gaussian_filter(hp, POST_SMOOTH)
+        levels = credible_levels(hp, POST_FRACS) + [hp.max()]
+        xc = pxr[0] + (np.arange(POST_BINS) + 0.5) * (pxr[1] - pxr[0]) / POST_BINS
+        yc = pyr[0] + (np.arange(POST_BINS) + 0.5) * (pyr[1] - pyr[0]) / POST_BINS
+        if (levels[0] < levels[1] < levels[2]):
+            ax.contourf(xc, yc, hp.T, levels=levels, colors=POST_COLORS, zorder=2)
+            ax.contour(xc, yc, hp.T, levels=levels[:2], colors=POST_COLORS[1], linewidths=0.8,
+                       zorder=2)
+        else:
+            # posterior too concentrated for contours: mark the most probable cell
+            i, j = np.unravel_index(np.argmax(hp), hp.shape)
+            ax.plot(xc[i], yc[j], 's', color=POST_COLORS[1], ms=5, zorder=2)
+    elif px is not None:
+        # no posterior: the few models that pass the constraints
+        ax.plot(px, py, 'x', color=POST_COLORS[1], ms=4, mew=1, zorder=2)
 
     # observed values: point with error bars, or a band if only one coordinate is observed
     if (ox is not None) and (oy is not None):
@@ -357,6 +377,7 @@ def plot_panel(ax, p, model, giant, sel, prob):
     ax.set_ylim(yr[::-1] if p['yinv'] else yr)
     ax.set_xlabel(p['xlabel'])
     ax.set_ylabel(p['ylabel'])
+    ax.locator_params(axis='x', nbins=6)
     ax.minorticks_on()
 
     # reddening vector, starting near the corner it points away from; its A_V is chosen from
@@ -377,9 +398,12 @@ def plot_panel(ax, p, model, giant, sel, prob):
             ax.annotate('A$_V$={:g}'.format(av), xy=start, xytext=(0, 4 if d[1] < 0 else -10),
                         textcoords='offset points', ha='center', fontsize=7)
 
-def plothrd(model, sel, prob, input, mabs, mabse, band, extfactors):
+def plothrd(model, sel, prob, input, mabs, mabse, band, extfactors, note=None):
     """HRD plot (figure 'hrd'). model: model grid (dict); sel(key): quantity key of the models
-    used for the posterior, with probabilities prob."""
+    used for the posterior, with probabilities prob. prob=None: no posterior, because too few
+    models match the constraints; the plot then shows the grid and the observed values (and the
+    models given by sel as points, unless sel is None), to show where the data fall relative to
+    the grid. note: text shown above the panels (e.g. why there is no posterior)."""
     panels = hrd_panels(model, input, mabs, mabse, band, extfactors)
     ncols = min(3, len(panels))
     nrows = int(np.ceil(len(panels) / ncols))
@@ -396,7 +420,13 @@ def plothrd(model, sel, prob, input, mabs, mabse, band, extfactors):
                              label='grid dwarfs (log g$\\geq${:g}, A$_V$=0)'.format(LOGG_GIANT)),
                        Patch(color=light(GIANT_COLOR),
                              label='grid giants (log g<{:g}, A$_V$=0)'.format(LOGG_GIANT)),
-                       Patch(color=POST_COLORS[1], label='posterior 68%'),
-                       Patch(color=POST_COLORS[0], label='posterior 95%'),
                        Line2D([], [], color=OBS_COLOR, marker='o', ms=3, label='observed')]
+            if prob is not None:
+                handles[2:2] = [Patch(color=POST_COLORS[1], label='posterior 68%'),
+                                Patch(color=POST_COLORS[0], label='posterior 95%')]
+            elif sel is not None:
+                handles[2:2] = [Line2D([], [], color=POST_COLORS[1], marker='x', ms=4, mew=1,
+                                       ls='none', label='models passing the cuts')]
             ax.legend(handles=handles, fontsize=7, loc='best', framealpha=0.8)
+    if note:
+        fig.suptitle(note, fontsize=10, color='firebrick')
