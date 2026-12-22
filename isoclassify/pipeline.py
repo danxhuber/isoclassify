@@ -58,6 +58,7 @@ def load_model_grid(fn, bands=None):
     return model
 
 def run(**kw):
+    os.makedirs(kw['outdir'], exist_ok=True)
     if kw['method']=='direct':
         pipe = PipelineDirect(**kw)
     elif kw['method']=='grid':

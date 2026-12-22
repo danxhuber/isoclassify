@@ -430,18 +430,21 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
 
     # pre-select model grid; first only using reddening-independent quantities
     um = np.arange(0,len(model['teff']),1)
+    ncut = []  # (constraint, number of models left after it), for the plot if too few are left
 
     if (input.teff > -99.0):
         ut=np.where((model['teff'] > input.teff-sig*input.teffe) & \
         (model['teff'] < input.teff+sig*input.teffe))[0]
         um=np.intersect1d(um,ut)
         print('teff',len(um))
+        ncut.append(('Teff', len(um)))
 
     if (input.lum > -99.0):
         ut=np.where((model['lum'] > input.lum-sig*input.lume) & \
         (model['lum'] < input.lum+sig*input.lume))[0]
         um=np.intersect1d(um,ut)
         print('lum',len(um))
+        ncut.append(('L', len(um)))
 
     if (input.dnu > 0.0):
         model_dnu = dnusun*model['fdnu']*np.sqrt(10**model['rho'])
@@ -452,6 +455,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         ut = ut[0]
         um = np.intersect1d(um, ut)
         print('dnu', len(um))
+        ncut.append(('dnu', len(um)))
 
     if (input.numax > 0.0):
         model_numax = (numaxsun
@@ -464,6 +468,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         ut = ut[0]
         um = np.intersect1d(um, ut)
         print('numax', len(um))
+        ncut.append(('numax', len(um)))
 
     if (input.logg > -99.0):
         ut = np.where(
@@ -472,6 +477,8 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         )
         ut = ut[0]
         um = np.intersect1d(um, ut)
+        print('logg', len(um))
+        ncut.append(('logg', len(um)))
 
     if (input.feh > -99.0):
         ut = np.where(
@@ -481,11 +488,24 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         ut = ut[0]
         um = np.intersect1d(um, ut)
         print('feh', len(um))
+        ncut.append(('[Fe/H]', len(um)))
 
     print('number of models used within non-phot obsconstraints:', len(um))
+    n_nonphot = len(um)
+
+    def plot_nomatch(mod, um, note):
+        """HRD plot without a posterior, when fewer than 10 models (indices um of mod) match the
+        constraints: the model grid, the observed values and the matching models, if any, so
+        that one can see why the data do not match the models."""
+        print('too few models; plotting the HRD without a posterior')
+        plothrd(model, (lambda key: mod[key][um]) if len(um) > 0 else None, None, input,
+                mabs, mabse, band, extfactors, note=note)
 
     # bail if there are not enough good models
     if (len(um) < 10):
+        if plot:
+            plot_nomatch(model, um, 'No posterior: {} models pass the cuts ({})'.format(
+                len(um), ', '.join('{}: {}'.format(c, n) for c, n in ncut)))
         return result
 
     # add reddening
@@ -534,6 +554,14 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         if fit_av and (redmap > -99.0):
             print('WARNING: fewer than 10 models match the photometry for Av between {:.3f} and {:.3f}; '
                   'if the star may be more reddened, consider a larger avmax'.format(avs[0], avs[-1]))
+        if plot:
+            cuts = ', '.join(name(b1) if b2 is None else '{}-{}'.format(name(b1), name(b2))
+                             for b1, b2, *_ in phot_cuts)
+            avrange = ' for A$_V$ = {:.2f} to {:.2f}'.format(avs[0], avs[-1]) \
+                if (fit_av and (redmap > -99.0)) else ''
+            note = 'No posterior: {} models pass the photometric cuts ({}){}, of {} that pass ' \
+                   'the other cuts'.format(len(um), cuts, avrange, n_nonphot)
+            plot_nomatch(mod, um, note)
         return result
 
     def gaussian(x, mu, sig):
@@ -604,11 +632,11 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         prob = mul(prob, fehprior(sel('feh')))
 
     # distance prior
-    if (input.plx > -99.0):
-        lscale = 1350.
-        dis = sel('dis')
-        prob = mul(prob, (dis**2/(2.0*lscale**3.))*np.exp(-dis/lscale))
-        del dis
+    #if (input.plx > -99.0):
+    #    lscale = 1350.
+    #    dis = sel('dis')
+    #    prob = mul(prob, (dis**2/(2.0*lscale**3.))*np.exp(-dis/lscale))
+    #    del dis
 
     # isochrone prior (weights); a new array, since sel may return arrays of the model grid
     tprior = sel('dage')*sel('dmass')
