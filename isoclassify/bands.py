@@ -50,6 +50,18 @@ COLORS = [
     ('vmag', 'kmag'), ('vtmag', 'kmag'), ('gmag', 'kmag'), ('rmag', 'kmag'),
     ('gamag', 'jmag'), ('gamag', 'kmag'),
 ] + list(zip(ROMAN_BANDS[:-1], ROMAN_BANDS[1:]))   # adjacent Roman colours: F062-F087, ..., F184-F213
+NON_ROMAN_COLORS = [c for c in COLORS if c[0] not in ROMAN_BANDS]
+
+
+def colors_for(available):
+    """Colours to use for a star with photometry in the bands `available`.
+
+    The fixed colours in COLORS for the non-Roman bands, plus adjacent colours among the Roman bands the
+    star actually has: with F146 missing, F129-F158 is used instead of F129-F146 and F146-F158 (which
+    would both be unavailable and leave F129 and F158 unconnected).
+    """
+    roman = [b for b in ROMAN_BANDS if b in available]
+    return NON_ROMAN_COLORS + list(zip(roman[:-1], roman[1:]))
 
 # Approximate effective wavelengths (micron), used only to interpolate extinction coefficients for bands that
 # are missing from the extinction-law files (currently the Roman filters). Anchors: SDSS and 2MASS pivot
