@@ -10,7 +10,7 @@ from itertools import product
 from .pdf import *  # part of isoclassify package (to do make explicit import)
 from .priors import * # part of isoclassify package (to do make explicit import)
 from .plot import * # part of isoclassify package (to do make explicit import)
-from ..bands import BANDS, ROMAN_BANDS, COLORS, ext_key
+from ..bands import BANDS, ROMAN_BANDS, colors_for, ext_key
 
 class obsdata():
     def __init__(self):
@@ -342,8 +342,9 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         raise ValueError('input [alpha/Fe] given, but the model grid has no [alpha/Fe] dimension')
 
     # calculate colors + errors: {(band1, band2): (color, error, available)}
+    # (adjacent colours among the Roman bands the star has, see bands.colors_for)
     colors = {}
-    for b1, b2 in COLORS:
+    for b1, b2 in colors_for([b for b in ROMAN_BANDS if getattr(input, b) > -99.0]):
         m1, m2 = getattr(input, b1), getattr(input, b2)
         e1, e2 = getattr(input, b1+'e'), getattr(input, b2+'e')
         colors[(b1, b2)] = [m1 - m2, np.sqrt(e1**2 + e2**2), (m1 > -99.0) & (m2 > -99.0)]
