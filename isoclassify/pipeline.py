@@ -152,6 +152,12 @@ class Pipeline(object):
         if ('avsteps' in star) and pd.notnull(star['avsteps']):
             self.avsteps = float(star['avsteps'])
 
+        # fixed Av for the grid method with dust=none, instead of fitting Av (optional column;
+        # -99: fit Av)
+        self.useav = -99
+        if ('useav' in star) and pd.notnull(star['useav']):
+            self.useav = float(star['useav'])
+
         const = {}
         for key in CONSTRAINTS:
             if key in star:
@@ -175,6 +181,7 @@ class Pipeline(object):
         self.const['band'] = star['band']
         self.const['avmax'] = self.avmax
         self.const['avsteps'] = self.avsteps
+        self.const['useav'] = self.useav
 
         self.pdffn = os.path.join(self.outdir,'output.pdf')
         self.csvfn = os.path.join(self.outdir,'output.csv')
@@ -266,6 +273,7 @@ class Pipeline(object):
         print("band:", self.const['band'])
         print("avmax:", self.avmax)
         print("avsteps:", self.avsteps)
+        print("useav:", self.useav)
         
         if pd.isnull(self.dust):
             self.dust=-99
@@ -423,7 +431,7 @@ class PipelineGrid(Pipeline):
         self.adddmag(x)
         self.paras = classify_grid.classify(
             input=x, model=model, dustmodel=dustmodel,ext=ext,
-            plot=self.plot, useav=0, band=self.const['band']
+            plot=self.plot, useav=self.useav, band=self.const['band']
         )
 
     def runMulti(self,modelGridIn):
@@ -450,7 +458,7 @@ class PipelineGrid(Pipeline):
         self.adddmag(x)
         self.paras = classify_grid.classify(
             input=x, model=modelGridIn, dustmodel=dustmodelIn,ext=extIn,
-            plot=self.plot, useav=0, band=self.const['band']
+            plot=self.plot, useav=self.useav, band=self.const['band']
         )
 
 def _csv_reader(f):

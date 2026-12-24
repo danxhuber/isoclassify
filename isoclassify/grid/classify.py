@@ -289,7 +289,8 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         input (object): input object
         model (dict): dictionary of arrays
         dustmodel (Optional[DataFrame]): extinction model
-        useav (float):
+        useav (float): fixed V-band extinction (mag) for dust=none (no dust map): the models are
+            reddened by this one Av instead of fitting Av on the avmax/avsteps grid. -99: fit Av.
         ext (float):
     """
 
@@ -315,16 +316,27 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
     if pd.notnull(band) and (band not in model):
         raise ValueError(f'band {band} is not in the model grid')
 
-    # Av grid for the extinction fit (no dust map): avsteps values from -0.1*avmax to avmax (default
-    # AV_STEPS, i.e. a step of ~1% of the range: coarse for highly reddened stars, fine for nearby
-    # ones). The run time scales roughly linearly with avsteps.
+    # Av without a dust map (fit_av): either fixed at useav, or fitted on a grid of avsteps values
+    # from -0.1*avmax to avmax (default AV_STEPS, i.e. a step of ~1% of the range: coarse for highly
+    # reddened stars, fine for nearby ones). The run time scales roughly linearly with the number of
+    # Av values. avs: the Av values the models are reddened by (one value if Av is fixed).
     fit_av = (isinstance(dustmodel,pd.DataFrame) == False)
+    fixed_av = fit_av and (useav > -99.0)
+    if (useav > -99.0) and not fit_av:
+        raise ValueError('useav (a fixed Av) cannot be combined with a dust map: use dust=none')
     if (input.avmax > -99.0) and (input.avmax <= 0.0):
         raise ValueError(f'avmax must be positive, got {input.avmax}')
     if (input.avsteps > -99) and ((input.avsteps != int(input.avsteps)) or
                                   (input.avsteps < AV_STEPS_MIN)):
         raise ValueError(f'avsteps must be an integer >= {AV_STEPS_MIN}, got {input.avsteps}')
-    if fit_av:
+    if fixed_av:
+        avs = np.array([float(useav)])
+        print('Av fixed at {:.4f} (useav)'.format(avs[0]))
+        if (input.avmax > -99.0):
+            print('avmax is ignored: Av is fixed (useav)')
+        if (input.avsteps > -99):
+            print('avsteps is ignored: Av is fixed (useav)')
+    elif fit_av:
         avmax = input.avmax if (input.avmax > -99.0) else AVMAX_DEFAULT
         avsteps = int(input.avsteps) if (input.avsteps > -99) else AV_STEPS
         avs = np.linspace(-0.1*avmax, avmax, avsteps)
@@ -421,7 +433,15 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         def get(key):
             return mod[key] if um is None else mod[key][um]
 
-        ok = np.ones(len(get(band)) if um is None else len(um), dtype=bool)
+        # number of models: mod is the model grid, a dict of reddened magnitudes (from reddening)
+        # or a structured array, and need not contain the distance band (none may be given)
+        if um is not None:
+            n = len(um)
+        elif isinstance(mod, dict):
+            n = len(next(iter(mod.values())))
+        else:
+            n = len(mod)
+        ok = np.ones(n, dtype=bool)
 
         for b1, b2, lo, hi in phot_cuts:
             v = get(b1) if b2 is None else get(b1) - get(b2)
@@ -509,36 +529,40 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
                 len(um), ', '.join('{}: {}'.format(c, n) for c, n in ncut)))
         return result
 
-    # add reddening
-    if (redmap > -99.0):
+    # add reddening. Without a dust map, the models are reddened by Av (fitted on the avs grid, or
+    # fixed at useav) whenever Av affects the fit: if the star has a colour or a distance band.
+    # With a dust map, Av depends on the distance, so the models are reddened only if a distance
+    # band is given.
+    has_color = any(c[2] for c in colors.values())    # c: (colour, error, available)
+    redden_av = fit_av and (has_color or (redmap > -99.0))
+    redden_map = (not fit_av) and (redmap > -99.0)
+    if fixed_av and not redden_av:
+        print('useav is ignored: no colours or distance band, so Av does not affect the fit')
 
-        # if no reddening map is provided, add Av as a new variable
-        # and fit for it
-        if (isinstance(dustmodel,pd.DataFrame) == False):
+    if redden_av:
+        if fixed_av:
+            print('reddening the models by Av = {:.4f} (useav)'.format(avs[0]))
+        else:
             print('fitting Av: {} values from {:.3f} to {:.3f} (step {:.4f})'.format(
                 len(avs), avs[0], avs[-1], avs[1]-avs[0]))
-
-            # user-specified reddening
-            #if (useav > -99.0):
-            #    avs = np.zeros(1) + useav
-            mod = reddening(model, um, avs, extfactors, need_bands, phot_select, phot_cuts)
-
-        # otherwise, just redden each model according to the provided map
-        else:
-            mod = reddening_map(
-                model, model_mabs, redmap, dustmodel, um, input, extfactors, band,
-                need_bands
-            )
-
-        # photometry to use for distance
-        mod_mabs = mod[band]
-
-        um = np.arange(0,nrows(mod),1)
-
-        mod['dis'] = 10**((redmap - mod_mabs + 5.0)/5.0)
-        print('number of models incl reddening (after phot constraints if Av is fitted):',len(um))
+        mod = reddening(model, um, avs, extfactors, need_bands, phot_select, phot_cuts)
+    elif redden_map:
+        # redden each model according to the provided map
+        mod = reddening_map(
+            model, model_mabs, redmap, dustmodel, um, input, extfactors, band,
+            need_bands
+        )
     else:
         mod = model
+
+    if redden_av or redden_map:
+        um = np.arange(0,nrows(mod),1)
+
+        # distance of each (reddened) model, from the photometry in the distance band
+        if (redmap > -99.0):
+            mod_mabs = mod[band]
+            mod['dis'] = 10**((redmap - mod_mabs + 5.0)/5.0)
+        print('number of models incl reddening (after phot constraints if Av is fitted):',len(um))
 
     # next, another model down-select based on reddening-dependent quantities
     # only do this if no spec constraints are available
@@ -552,14 +576,21 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
 
     # bail if there are not enough good models
     if (len(um) < 10):
-        if fit_av and (redmap > -99.0):
+        if redden_av and fixed_av:
+            print('WARNING: fewer than 10 models match the photometry for the fixed Av = {:.3f} '
+                  '(useav)'.format(avs[0]))
+        elif redden_av:
             print('WARNING: fewer than 10 models match the photometry for Av between {:.3f} and {:.3f}; '
                   'if the star may be more reddened, consider a larger avmax'.format(avs[0], avs[-1]))
         if plot:
             cuts = ', '.join(name(b1) if b2 is None else '{}-{}'.format(name(b1), name(b2))
                              for b1, b2, *_ in phot_cuts)
-            avrange = ' for A$_V$ = {:.2f} to {:.2f}'.format(avs[0], avs[-1]) \
-                if (fit_av and (redmap > -99.0)) else ''
+            if not redden_av:
+                avrange = ''
+            elif fixed_av:
+                avrange = ' for A$_V$ = {:.2f} (fixed)'.format(avs[0])
+            else:
+                avrange = ' for A$_V$ = {:.2f} to {:.2f}'.format(avs[0], avs[-1])
             note = 'No posterior: {} models pass the photometric cuts ({}){}, of {} that pass ' \
                    'the other cuts'.format(len(um), cuts, avrange, n_nonphot)
             plot_nomatch(mod, um, note)
@@ -664,7 +695,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
 
     # warn if the Av posterior has not dropped off by the largest Av of the grid
     # (mod.iav: index of the Av of each model in avs)
-    if fit_av and (redmap > -99.0):
+    if redden_av and not fixed_av:
         pav = np.bincount(mod.iav if full else mod.iav[um], weights=prob, minlength=len(avs))
         if (pav[-1] > AV_EDGE_WARN*np.max(pav)):
             print('WARNING: the Av posterior at the largest Av ({:.3f}) is {:.0%} of its peak; '
@@ -687,21 +718,17 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         steps = [0.001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
         fixes = [0, 1, 1, 0, 0, 1, 1, 0, 1]
 
-        if (redmap > -99.0):
-            names = [
-                'teff', 'logg', 'feh', 'rad', 'mass', 'rho', 'lum', 'age',
-                'avs'
-            ]
-            steps = [0.001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
-            fixes=[0, 1, 1, 0, 0, 1, 1, 0, 1]
+        # Av whenever the models are reddened (a fixed Av is reported with zero error); the
+        # distance if it is computed (distance band) and not given by a parallax
+        if redden_av:
+            names = names + ['avs']
+            steps = steps + [0.01]
+            fixes = fixes[:len(names) - 1] + [1]
 
         if ((input.plx == -99.0) & (redmap > -99)):
-            names=[
-                'teff', 'logg', 'feh', 'rad', 'mass', 'rho', 'lum', 'age',
-                'avs', 'dis'
-            ]
-            steps=[0.001, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
-            fixes=[0, 1, 1, 0, 0, 1, 1, 0, 1, 0]
+            names = names + ['dis']
+            steps = steps + [0.01]
+            fixes = fixes[:len(names) - 1] + [0]
 
         #if ((input.plx == -99.0) & (map > -99) & (useav > -99.0)):
         #    names=['teff','logg','feh','rad','mass','rho','lum','age','dis']
@@ -770,7 +797,7 @@ def classify(input, model, dustmodel=0, plot=1, useav=-99.0, ext=-99.0, band='')
         print(names[j], res, err1, err2)
 
         # warn if the Av grid is coarse compared with the width of the Av posterior
-        if fit_av and (names[j] == 'avs'):
+        if redden_av and (not fixed_av) and (names[j] == 'avs'):
             dav = avs[1] - avs[0]
             avwidth = 0.5*(err1 + err2)
             if (dav > AV_STEP_WARN*avwidth):
