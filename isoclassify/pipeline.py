@@ -158,26 +158,25 @@ class Pipeline(object):
         if ('useav' in star) and pd.notnull(star['useav']):
             self.useav = float(star['useav'])
 
+        # Mixed CSV columns can contain numeric strings for the selected star.
         const = {}
         for key in CONSTRAINTS:
             if key in star:
-                const[key] = star[key]
-                const[key+'_err'] = star[key+'_err']
+                const[key] = float(star[key])
+                const[key+'_err'] = float(star[key+'_err'])
             else:
                 const[key] = -99
                 const[key+'_err'] = 0
 
         for key in COORDS:
             if key in star:
-                const[key] = star[key]
+                const[key] = float(star[key])
             else:
                 const[key] = -99
                 print('invalid coordinates, setting dustmap to none')
                 self.dust = 'none'
 
         self.const = const
-        self.const['ra'] = star['ra']
-        self.const['dec'] = star['dec']
         self.const['band'] = star['band']
         self.const['avmax'] = self.avmax
         self.const['avsteps'] = self.avsteps
